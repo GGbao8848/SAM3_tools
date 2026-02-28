@@ -404,7 +404,7 @@
 
         <!-- Live Status Module -->
         <div
-          class="bg-primary-950 text-white rounded-xl shadow-md p-4 flex flex-col gap-3 relative overflow-hidden shrink-0 border border-primary-900">
+          class="bg-primary-950 text-white rounded-xl shadow-md p-4 flex flex-col gap-3 relative overflow-hidden shrink-0 border border-primary-900 h-[188px]">
           <!-- Subtle background glow -->
           <div class="absolute -right-10 -top-10 w-32 h-32 bg-primary-500/20 blur-2xl rounded-full pointer-events-none">
           </div>
@@ -413,7 +413,7 @@
             <i data-lucide="activity" class="w-3.5 h-3.5"></i> System Monitor
           </h2>
 
-          <div v-if="activeJob" class="flex flex-col gap-2 z-10">
+          <div v-if="activeJob" class="flex flex-col gap-2 z-10 flex-1 min-h-0 overflow-y-auto pr-1">
             <div class="flex justify-between items-end">
               <div class="font-mono text-[10px] text-primary-400 truncate w-32 tracking-wider"
                 :title="activeJob.job_id">{{ activeJob.job_id }}</div>
@@ -435,7 +435,7 @@
             </div>
             <p class="text-[10px] text-primary-300/80 mt-1 font-mono truncate">{{ activeJob.message || 'Waiting for stream...' }}</p>
           </div>
-          <div v-else class="text-[11px] text-primary-400/50 font-mono italic py-6 z-10">No active processes</div>
+          <div v-else class="text-[11px] text-primary-400/50 font-mono italic z-10 flex-1 flex items-center">No active processes</div>
         </div>
 
         <!-- Job History & Results Module -->
