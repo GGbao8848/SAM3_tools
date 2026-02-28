@@ -1,0 +1,685 @@
+const { createApp, ref, computed, onMounted, onUnmounted, watch, nextTick } = Vue;
+
+const LazyImage = {
+    template: `
+    <div ref="container" class="w-full flex items-center justify-center bg-slate-50/80 rounded overflow-hidden relative" :class="src ? 'h-auto mt-2' : 'min-h-[60px] border border-slate-100'">
+      <div v-if="!path" class="text-[9.5px] text-slate-400 italic py-2 font-sans">暂无图像</div>
+      <div v-else-if="loading" class="text-[10px] text-slate-400 py-2 font-sans flex items-center gap-1.5">
+        <svg class="w-3 h-3 animate-spin text-slate-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> Loading...
+      </div>
+      <div v-else-if="error" class="text-[9px] text-rose-400 py-2 font-sans">{{ error }}</div>
+      <img v-else-if="src" :src="src" class="w-full h-auto max-h-[160px] object-contain rounded" />
+    </div>
+  `,
+    props: ['path', 'baseDir'],
+    setup(props) {
+        const src = ref(null);
+        const loading = ref(false);
+        const error = ref('');
+        const container = ref(null);
+        let observer = null;
+        let url = null;
+
+        const fetchImage = async () => {
+            if (!props.path) return;
+            loading.value = true;
+            try {
+                let apiUrl = '/api/files/image?path=' + encodeURIComponent(props.path);
+                if (props.baseDir) apiUrl += '&base_dir=' + encodeURIComponent(props.baseDir);
+                const headers = {};
+                const authUser = window.localStorage.getItem('sam3_auth_user');
+                if (authUser) headers['X-Auth-User'] = authUser;
+                const res = await fetch(apiUrl, { headers });
+                if (!res.ok) throw new Error('Failed');
+                const blob = await res.blob();
+                url = URL.createObjectURL(blob);
+                src.value = url;
+            } catch (err) {
+                error.value = '加载失败';
+            } finally {
+                loading.value = false;
+            }
+        };
+
+        onMounted(() => {
+            observer = new IntersectionObserver((entries) => {
+                if (entries[0].isIntersecting) {
+                    observer.disconnect();
+                    fetchImage();
+                }
+            }, { rootMargin: '100px' });
+            if (container.value) observer.observe(container.value);
+        });
+
+        onUnmounted(() => {
+            if (observer) observer.disconnect();
+            if (url) URL.revokeObjectURL(url);
+        });
+
+        return { container, src, loading, error };
+    }
+};
+
+const app = createApp({
+    setup() {
+        // Auth & Basic State
+        const authUsername = ref(localStorage.getItem('sam3_auth_user') || '');
+        const loggedInUser = ref('');
+        const autoLogs = ref([]);
+        const tabs = [
+            { id: 'template', label: 'Template Patch' },
+            { id: 'visual', label: 'Single Prompt' },
+            { id: 'text', label: 'Text Prompt' },
+            { id: 'points', label: 'Points Matrix' }
+        ];
+        const activeTab = ref('template');
+
+        // Config values
+        const config = ref({
+            conf: 0.4,
+            prompt_label: 'object',
+            paste_x: 8,
+            paste_y: 8,
+            paste_filter_iou: 0.60,
+            recursive: true,
+            save_visualization: true,
+            save_result_visualization: true,
+            exclude_paste_instance: true,
+            prompt: '' // For text mode
+        });
+
+        // Storage assets
+        const datasets = ref([]);
+        const selectedDatasets = ref([]);
+        const referenceAssets = ref([]);
+        const selectedReference = ref('');
+        const templateAssets = ref([]);
+        const selectedTemplate = ref('');
+
+        // Jobs
+        const jobs = ref([]);
+        const activeJob = ref(null);
+        const resultViewTab = ref('pasted');
+        const isDownloading = ref(false);
+        const deletingJobId = ref('');
+        let pollTimer = null;
+        let ws = null;
+
+        // Canvas State
+        const mainCanvas = ref(null);
+        const canvasWrapper = ref(null);
+        const singleImageUpload = ref(null);
+        const canvasImageLoaded = ref(false);
+
+        // Internal state for canvas drawing
+        let imageObj = null;
+        let canvasScale = { x: 1, y: 1 };
+        const isDrawing = ref(false);
+        const startPoint = ref({ x: 0, y: 0 });
+        const activeBox = ref(null); // {x1, y1, x2, y2}
+
+        // Computed properties
+        const activeTabLabel = computed(() => tabs.find(t => t.id === activeTab.value)?.label || '');
+        const currentBoxStr = computed(() => {
+            if (!activeBox.value) return { min: '-,-', max: '-,-' };
+            return {
+                min: `${Math.round(activeBox.value.x1 * canvasScale.x)}, ${Math.round(activeBox.value.y1 * canvasScale.y)}`,
+                max: `${Math.round(activeBox.value.x2 * canvasScale.x)}, ${Math.round(activeBox.value.y2 * canvasScale.y)}`
+            };
+        });
+        const canSubmit = computed(() => {
+            if (activeTab.value === 'visual') return canvasImageLoaded.value && activeBox.value;
+            if (!selectedDatasets.value.length) return false;
+            if (activeTab.value === 'template') return selectedTemplate.value || (selectedReference.value && activeBox.value);
+            if (activeTab.value === 'text') return config.value.prompt.trim().length > 0;
+            return true; // For points
+        });
+
+        // Helpers
+        const formatTimeShort = (isoString) => {
+            if (!isoString) return '-';
+            const d = new Date(isoString);
+            return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        };
+
+        const appendLog = (msg, type = 'info') => {
+            autoLogs.value.unshift({
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+                msg, type
+            });
+            if (autoLogs.value.length > 50) autoLogs.value.pop();
+        };
+
+        const buildAuthHeaders = (extra = {}) => {
+            const headers = { ...extra };
+            if (loggedInUser.value) headers['X-Auth-User'] = loggedInUser.value;
+            return headers;
+        };
+
+        const fetchJson = async (url, opts = {}) => {
+            opts.headers = buildAuthHeaders(opts.headers);
+            const res = await fetch(url, opts);
+            if (!res.ok) {
+                let msg = `HTTP ${res.status}`;
+                try { const j = await res.json(); msg = j.detail || j.error || msg; } catch (e) { }
+                throw new Error(msg);
+            }
+            return res.json();
+        };
+
+        // Auth actions
+        const saveAuth = async () => {
+            const u = authUsername.value.trim();
+            if (u) localStorage.setItem('sam3_auth_user', u);
+            else {
+                localStorage.removeItem('sam3_auth_user');
+                loggedInUser.value = '';
+                jobs.value = [];
+                appendLog('Logged out');
+                return;
+            }
+
+            try {
+                const res = await fetchJson('/api/auth/me', {
+                    headers: { 'X-Auth-User': u }
+                });
+                loggedInUser.value = res.username || '';
+                appendLog(`Logged in as ${loggedInUser.value}`, 'ok');
+                refreshStorage();
+                refreshJobsList();
+            } catch (err) {
+                loggedInUser.value = '';
+                appendLog(err.message, 'err');
+            }
+        };
+
+        // Storage Actions
+        const refreshStorage = async () => {
+            if (!loggedInUser.value) return;
+            try {
+                const [ds, refs, tpls] = await Promise.all([
+                    fetchJson('/api/storage/datasets'),
+                    fetchJson('/api/storage/assets?category=template_reference'),
+                    fetchJson('/api/storage/assets?category=template_patch')
+                ]);
+                datasets.value = Array.isArray(ds) ? ds : [];
+                referenceAssets.value = Array.isArray(refs) ? refs : [];
+                templateAssets.value = Array.isArray(tpls) ? tpls : [];
+
+                // Restore selections if valid
+                selectedDatasets.value = selectedDatasets.value.filter(d => datasets.value.some(x => x.image_dir === d));
+                if (selectedReference.value && !referenceAssets.value.some(x => x.path === selectedReference.value)) {
+                    selectedReference.value = '';
+                    canvasImageLoaded.value = false;
+                    activeBox.value = null;
+                }
+                if (selectedTemplate.value && !templateAssets.value.some(x => x.path === selectedTemplate.value)) {
+                    selectedTemplate.value = '';
+                }
+            } catch (err) {
+                appendLog(`Storage refresh failed: ${err.message}`, 'err');
+            }
+        };
+
+        const toggleDatasetSelection = (dir) => {
+            if (selectedDatasets.value.includes(dir)) {
+                selectedDatasets.value = selectedDatasets.value.filter(d => d !== dir);
+            } else {
+                selectedDatasets.value.push(dir);
+            }
+        };
+
+        const selectReference = async (path) => {
+            if (selectedReference.value === path) {
+                selectedReference.value = '';
+                canvasImageLoaded.value = false;
+                activeBox.value = null;
+                redrawCanvas();
+                return;
+            }
+            activeTab.value = 'template';
+            selectedReference.value = path;
+            activeBox.value = null;
+            try {
+                const baseDir = selectedDatasets.value[0] || '';
+                let url = `/api/files/image?path=${encodeURIComponent(path)}`;
+                if (baseDir) url += `&base_dir=${encodeURIComponent(baseDir)}`;
+
+                const res = await fetch(url, { headers: buildAuthHeaders() });
+                if (!res.ok) throw new Error('Preview fetch failed');
+                const blob = await res.blob();
+                await loadBlobIntoCanvas(blob);
+            } catch (err) {
+                appendLog(`Failed to load reference image: ${err.message}`, 'err');
+            }
+        };
+
+        // Upload Handlers
+        const handleDatasetUpload = async (input) => {
+            const file = input.files && input.files[0];
+            if (!file) return;
+            input.value = ''; // reset
+            try {
+                const form = new FormData();
+                form.set('dataset_zip', file);
+                form.set('dataset_name', file.name.replace(/\.zip$/i, ''));
+                appendLog(`Uploading dataset ${file.name}...`);
+
+                const res = await fetchJson('/api/datasets/upload_zip', { method: 'POST', body: form });
+                await refreshStorage();
+                if (res.image_dir && !selectedDatasets.value.includes(res.image_dir)) {
+                    selectedDatasets.value.push(res.image_dir);
+                }
+                appendLog(`Dataset uploaded: ${res.total_images} images`, 'ok');
+            } catch (err) {
+                appendLog(`Upload failed: ${err.message}`, 'err');
+            }
+        };
+
+        const handleAssetUpload = async (input, category) => {
+            const file = input.files && input.files[0];
+            if (!file) return;
+            input.value = ''; // reset
+            try {
+                const form = new FormData();
+                form.set('image', file);
+                form.set('category', category === 'reference' ? 'template_reference' : 'template_patch');
+                appendLog(`Uploading asset ${file.name}...`);
+
+                const res = await fetchJson('/api/files/upload_image', { method: 'POST', body: form });
+                await refreshStorage();
+
+                if (category === 'reference') {
+                    await selectReference(res.path || '');
+                } else {
+                    selectedTemplate.value = res.path || '';
+                }
+                appendLog(`Asset uploaded`, 'ok');
+            } catch (err) {
+                appendLog(`Upload failed: ${err.message}`, 'err');
+            }
+        };
+
+        const deleteDataset = async (id) => {
+            if (!confirm(`Delete dataset ${id}?`)) return;
+            try {
+                await fetchJson(`/api/storage/datasets/${encodeURIComponent(id)}`, { method: 'DELETE' });
+                await refreshStorage();
+                appendLog(`Dataset deleted: ${id}`, 'ok');
+            } catch (err) {
+                appendLog(err.message, 'err');
+            }
+        };
+
+        const deleteAsset = async (path) => {
+            if (!confirm(`Delete asset?`)) return;
+            try {
+                await fetchJson(`/api/storage/assets?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
+                await refreshStorage();
+                appendLog(`Asset deleted`, 'ok');
+            } catch (err) {
+                appendLog(err.message, 'err');
+            }
+        };
+
+        // Canvas Logic
+        const loadBlobIntoCanvas = (blob) => {
+            return new Promise((resolve, reject) => {
+                const url = URL.createObjectURL(blob);
+                const img = new Image();
+                img.onload = () => {
+                    imageObj = img;
+                    canvasImageLoaded.value = true;
+                    fitCanvas();
+                    redrawCanvas();
+                    URL.revokeObjectURL(url);
+                    resolve();
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    reject(new Error('Image decode failed'));
+                };
+                img.src = url;
+            });
+        };
+
+        const loadSingleVisualImage = async (input) => {
+            const file = input.files && input.files[0];
+            if (!file) return;
+            try {
+                await loadBlobIntoCanvas(file);
+                activeBox.value = null;
+                redrawCanvas();
+            } catch (err) {
+                appendLog(err.message, 'err');
+            }
+        };
+
+        const fitCanvas = () => {
+            if (!imageObj || !mainCanvas.value || !canvasWrapper.value) return;
+            const wrap = canvasWrapper.value;
+            const rw = Math.max(wrap.clientWidth - 4, 300);
+            const rh = Math.max(wrap.clientHeight - 4, 200);
+            const ratio = Math.min(rw / imageObj.naturalWidth, rh / imageObj.naturalHeight, 1);
+
+            mainCanvas.value.width = Math.max(1, Math.round(imageObj.naturalWidth * ratio));
+            mainCanvas.value.height = Math.max(1, Math.round(imageObj.naturalHeight * ratio));
+
+            canvasScale.x = imageObj.naturalWidth / mainCanvas.value.width;
+            canvasScale.y = imageObj.naturalHeight / mainCanvas.value.height;
+        };
+
+        const redrawCanvas = () => {
+            const ctx = mainCanvas.value?.getContext('2d');
+            if (!ctx) return;
+            ctx.clearRect(0, 0, mainCanvas.value.width, mainCanvas.value.height);
+            if (imageObj) {
+                ctx.drawImage(imageObj, 0, 0, mainCanvas.value.width, mainCanvas.value.height);
+            }
+            if (activeBox.value) {
+                ctx.strokeStyle = '#ef4444'; // rose-500
+                ctx.lineWidth = 2;
+                ctx.strokeRect(
+                    activeBox.value.x1, activeBox.value.y1,
+                    activeBox.value.x2 - activeBox.value.x1,
+                    activeBox.value.y2 - activeBox.value.y1
+                );
+            }
+        };
+
+        const getPointerPos = (e) => {
+            const rect = mainCanvas.value.getBoundingClientRect();
+            const px = (e.clientX - rect.left) * (mainCanvas.value.width / Math.max(1, rect.width));
+            const py = (e.clientY - rect.top) * (mainCanvas.value.height / Math.max(1, rect.height));
+            return {
+                x: Math.max(0, Math.min(mainCanvas.value.width, px)),
+                y: Math.max(0, Math.min(mainCanvas.value.height, py))
+            };
+        };
+
+        const onCanvasDown = (e) => {
+            if (!canvasImageLoaded.value) return;
+            isDrawing.value = true;
+            startPoint.value = getPointerPos(e);
+            activeBox.value = { ...startPoint.value, x2: startPoint.value.x, y2: startPoint.value.y };
+            mainCanvas.value.setPointerCapture(e.pointerId);
+            redrawCanvas();
+        };
+
+        const onCanvasMove = (e) => {
+            if (!isDrawing.value) return;
+            const p = getPointerPos(e);
+            activeBox.value = {
+                x1: Math.min(startPoint.value.x, p.x),
+                y1: Math.min(startPoint.value.y, p.y),
+                x2: Math.max(startPoint.value.x, p.x),
+                y2: Math.max(startPoint.value.y, p.y)
+            };
+            redrawCanvas();
+        };
+
+        const onCanvasUp = (e) => {
+            if (!isDrawing.value) return;
+            isDrawing.value = false;
+            redrawCanvas();
+        };
+
+        const clearBox = () => {
+            activeBox.value = null;
+            redrawCanvas();
+        };
+
+        // Resize observer for canvas
+        onMounted(() => {
+            const observer = new ResizeObserver(() => {
+                if (canvasImageLoaded.value) {
+                    fitCanvas();
+                    redrawCanvas();
+                }
+            });
+            if (canvasWrapper.value) observer.observe(canvasWrapper.value);
+            onUnmounted(() => observer.disconnect());
+
+            // Initial checks
+            if (authUsername.value) saveAuth();
+            else refreshJobsList(); // to show empty state
+
+            setInterval(refreshJobsList, 5000);
+            setInterval(() => {
+                if (typeof lucide !== 'undefined') lucide.createIcons();
+            }, 1000);
+        });
+
+        // Jobs Logic
+        const refreshJobsList = async () => {
+            if (!loggedInUser.value) {
+                jobs.value = [];
+                activeJob.value = null;
+                return;
+            }
+            try {
+                const activeJobId = activeJob.value?.job_id || '';
+                const fetched = await fetchJson('/api/jobs');
+                jobs.value = Array.isArray(fetched) ? fetched : [];
+                if (activeJobId) {
+                    if (!jobs.value.some(j => j.job_id === activeJobId)) {
+                        activeJob.value = null;
+                    }
+                }
+            } catch (err) {
+                console.warn('Jobs logic refresh warn:', err);
+            }
+        };
+
+        const toggleJob = async (job) => {
+            if (!job || !job.job_id) return;
+            if (activeJob.value && activeJob.value.job_id === job.job_id) {
+                activeJob.value = null;
+                return;
+            }
+            try {
+                const fulJob = await fetchJson(`/api/jobs/${job.job_id}`);
+                activeJob.value = fulJob;
+                nextTick(() => {
+                    if (typeof lucide !== 'undefined') lucide.createIcons();
+                });
+            } catch (err) {
+                appendLog(`Expand failed: ${err.message}`, 'err');
+            }
+        };
+
+        const _watchJobSocket = (jobId) => {
+            if (ws) ws.close();
+            if (!loggedInUser.value) return;
+            let protocol = location.protocol === "https:" ? "wss" : "ws";
+            ws = new WebSocket(`${protocol}://${location.host}/ws/jobs/${jobId}?user=${encodeURIComponent(loggedInUser.value)}`);
+            ws.onmessage = (e) => {
+                const data = JSON.parse(e.data);
+                if (data && data.job_id) {
+                    activeJob.value = data;
+                    if (data.status === 'completed' || data.status === 'failed') {
+                        appendLog(`Job ${data.job_id} -> ${data.status}`, data.status === 'completed' ? 'ok' : 'err');
+                        refreshJobsList();
+                        ws.close();
+                    }
+                }
+            };
+            ws.onerror = () => appendLog('Socket disconnected', 'warn');
+        }
+
+        const downloadJobResult = async (job) => {
+            if (isDownloading.value) return;
+            if (!job || job.status !== 'completed' || !job.job_id) return;
+            try {
+                isDownloading.value = true;
+                const res = await fetch(`/api/jobs/${encodeURIComponent(job.job_id)}/result.zip`, { headers: buildAuthHeaders() });
+                if (!res.ok) throw new Error(await res.text());
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `${job.job_id}_result.zip`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+            } catch (err) {
+                appendLog(`Download failed: ${err.message}`, 'err');
+            } finally {
+                isDownloading.value = false;
+            }
+        };
+
+        const downloadResult = async () => {
+            await downloadJobResult(activeJob.value);
+        };
+
+        const deleteJob = async (job) => {
+            if (!job || !job.job_id) return;
+            if (job.status === 'running') {
+                appendLog('Running job cannot be deleted', 'warn');
+                return;
+            }
+            if (!confirm(`Delete job record ${job.job_id.slice(0, 8)}? (output files will be kept)`)) return;
+
+            try {
+                deletingJobId.value = job.job_id;
+                await fetchJson(`/api/jobs/${encodeURIComponent(job.job_id)}?delete_output=false`, { method: 'DELETE' });
+                if (activeJob.value && activeJob.value.job_id === job.job_id) {
+                    activeJob.value = null;
+                }
+                await refreshJobsList();
+                appendLog(`Job deleted: ${job.job_id.slice(0, 8)}`, 'ok');
+            } catch (err) {
+                appendLog(`Delete failed: ${err.message}`, 'err');
+            } finally {
+                deletingJobId.value = '';
+            }
+        };
+
+        // Submissions
+        const submitTask = async () => {
+            const mode = activeTab.value;
+            let latestJobId = null;
+
+            try {
+                // Visual OneShot
+                if (mode === 'visual') {
+                    const file = singleImageUpload.value?.files[0];
+                    if (!file) throw new Error("Upload source image first");
+                    if (!activeBox.value) throw new Error("Draw bounding box first");
+                    const x1 = Math.round(activeBox.value.x1 * canvasScale.x);
+                    const y1 = Math.round(activeBox.value.y1 * canvasScale.y);
+                    const x2 = Math.round(activeBox.value.x2 * canvasScale.x);
+                    const y2 = Math.round(activeBox.value.y2 * canvasScale.y);
+                    if ((x2 - x1) < 2 || (y2 - y1) < 2) throw new Error("Box too small");
+
+                    const form = new FormData();
+                    form.set('image', file);
+                    form.set('x1', x1); form.set('y1', y1); form.set('x2', x2); form.set('y2', y2);
+                    form.set('conf', config.value.conf);
+                    form.set('prompt_label', config.value.prompt_label);
+
+                    appendLog('Running OneShot Visual task...');
+                    const res = await fetchJson('/api/oneshot/visual', { method: 'POST', body: form });
+                    appendLog(`Visual Task Done: ${res.num_instances} instances found`, 'ok');
+                    return;
+                }
+
+                // Batch tasks require selected datasets
+                if (!selectedDatasets.value.length) throw new Error("Select dataset(s) first");
+
+                for (const imageDir of selectedDatasets.value) {
+                    const payload = {
+                        image_dir: imageDir,
+                        conf: config.value.conf,
+                        recursive: config.value.recursive,
+                        save_visualization: config.value.save_visualization,
+                        prompt_label: config.value.prompt_label
+                    };
+
+                    let endpoint = '';
+                    if (mode === 'template') {
+                        if (selectedTemplate.value) {
+                            payload.template_image = selectedTemplate.value;
+                        } else {
+                            if (!selectedReference.value || !activeBox.value) throw new Error("Need template image, OR reference image with bounding box");
+                            const x1 = Math.round(activeBox.value.x1 * canvasScale.x);
+                            const y1 = Math.round(activeBox.value.y1 * canvasScale.y);
+                            const x2 = Math.round(activeBox.value.x2 * canvasScale.x);
+                            const y2 = Math.round(activeBox.value.y2 * canvasScale.y);
+                            payload.reference_image = selectedReference.value;
+                            payload.example_bbox = [x1, y1, x2, y2];
+                        }
+                        payload.paste_x = config.value.paste_x;
+                        payload.paste_y = config.value.paste_y;
+                        payload.paste_filter_iou = config.value.paste_filter_iou;
+                        payload.save_result_visualization = config.value.save_result_visualization;
+                        payload.exclude_paste_instance = config.value.exclude_paste_instance;
+                        endpoint = '/api/jobs/template_visual';
+                    }
+                    else if (mode === 'text') {
+                        const prompts = config.value.prompt.split(',').map(s => s.trim()).filter(Boolean);
+                        if (!prompts.length) throw new Error("Enter valid text prompt");
+                        payload.prompt = prompts;
+                        endpoint = '/api/jobs/text';
+                    }
+                    else if (mode === 'points') {
+                        // Simplified points submission (assume global by default for this new clean UI)
+                        payload.global_points = config.value.global_points || [];
+                        payload.allow_default_points = true;
+                        endpoint = '/api/jobs/points';
+                    }
+
+                    appendLog(`Queueing ${mode} job on ${imageDir}...`);
+                    const res = await fetchJson(endpoint, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    latestJobId = res.job_id;
+                }
+
+                if (latestJobId) _watchJobSocket(latestJobId);
+                await refreshJobsList();
+
+            } catch (err) {
+                appendLog(err.message, 'err');
+            }
+        };
+
+        // Tab switching fix for canvas bounding box
+        watch(activeTab, (newTab) => {
+            // Clear box if switching to visual -> template or vice versa and source changed
+            if (newTab === 'visual') {
+                selectedReference.value = ''; // Detach template ref
+                imageObj = null; canvasImageLoaded.value = false; redrawCanvas();
+                if (singleImageUpload.value && singleImageUpload.value.files[0]) {
+                    loadBlobIntoCanvas(singleImageUpload.value.files[0]);
+                }
+            } else if (newTab === 'template') {
+                imageObj = null; canvasImageLoaded.value = false; redrawCanvas();
+                if (selectedReference.value) {
+                    selectReference(selectedReference.value); // Trigger reload
+                }
+            }
+        });
+
+        return {
+            authUsername, loggedInUser, saveAuth,
+            tabs, activeTab, activeTabLabel,
+            datasets, selectedDatasets, handleDatasetUpload, toggleDatasetSelection, deleteDataset, refreshStorage,
+            referenceAssets, selectedReference, selectReference, handleAssetUpload, deleteAsset,
+            templateAssets, selectedTemplate,
+            config,
+            jobs, activeJob, resultViewTab, toggleJob, downloadResult, downloadJobResult, deleteJob, isDownloading, deletingJobId,
+            autoLogs, formatTimeShort,
+            mainCanvas, canvasWrapper, canvasImageLoaded, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr,
+            singleImageUpload, loadSingleVisualImage,
+            canSubmit, submitTask
+        };
+    }
+});
+
+app.component('lazy-image', LazyImage);
+app.mount('#app');

@@ -1,2075 +1,514 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
+
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SAM3 批量标注门户</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link
+    href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Fira+Sans:wght@300;400;500;600&display=swap"
+    rel="stylesheet">
+
   <style>
-    :root {
-      --bg: #f5f8f2;
-      --panel: #ffffff;
-      --ink: #1f2a1f;
-      --muted: #607065;
-      --accent: #1f7a63;
-      --accent-soft: #d8efe6;
-      --danger: #b94141;
-      --warn: #d0812b;
-      --radius: 16px;
-      --shadow: 0 12px 30px rgba(31, 70, 55, 0.12);
-    }
-
-    * { box-sizing: border-box; }
     body {
-      margin: 0;
-      font-family: "Space Grotesk", sans-serif;
-      color: var(--ink);
-      background:
-        radial-gradient(circle at 92% 7%, #dff4df 0%, transparent 30%),
-        radial-gradient(circle at 8% 93%, #f0e7c8 0%, transparent 24%),
-        var(--bg);
-      min-height: 100vh;
+      font-family: 'Fira Sans', sans-serif;
+      background-color: #F8FAFC;
+      color: #0F172A;
     }
 
-    .shell {
-      max-width: 1560px;
-      margin: 0 auto;
-      padding: 20px;
-      display: grid;
-      gap: 16px;
-      grid-template-columns: 1.45fr 0.9fr;
+    .font-mono {
+      font-family: 'Fira Code', monospace;
     }
 
-    .hero, .panel {
-      background: var(--panel);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow);
-      border: 1px solid rgba(31, 122, 99, 0.12);
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
     }
 
-    .hero {
-      grid-column: 1 / -1;
-      padding: 18px 20px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      flex-wrap: wrap;
+    ::-webkit-scrollbar-track {
+      background: transparent;
     }
 
-    .hero h1 { margin: 0; font-size: 24px; letter-spacing: 0.3px; }
-    .hero p { margin: 6px 0 0; color: var(--muted); }
-    .badge {
-      font-family: "IBM Plex Mono", monospace;
-      font-size: 12px;
-      background: var(--accent-soft);
-      color: var(--accent);
-      padding: 8px 10px;
-      border-radius: 999px;
-      border: 1px solid rgba(31, 122, 99, 0.2);
-    }
-    .auth-wrap {
-      min-width: min(520px, 100%);
-      display: grid;
-      gap: 8px;
-      justify-items: end;
-    }
-    .auth-row {
-      width: min(520px, 100%);
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 8px;
-    }
-    .tiny-btn {
-      border: 0;
-      background: #335f53;
-      color: #fff;
-      padding: 9px 12px;
-      border-radius: 10px;
-      cursor: pointer;
-      font-weight: 600;
-    }
-    .auth-user {
-      font-size: 12px;
-      color: var(--muted);
-      font-family: "IBM Plex Mono", monospace;
+    ::-webkit-scrollbar-thumb {
+      background: #CBD5E1;
+      border-radius: 4px;
     }
 
-    .panel { padding: 16px; }
-    .panel h2 {
-      margin: 0 0 12px;
-      font-size: 17px;
-      letter-spacing: 0.2px;
-    }
-
-    .tabs {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 12px;
-      flex-wrap: wrap;
-    }
-    .task-layout {
-      display: grid;
-      gap: 12px;
-      margin-bottom: 12px;
-    }
-    .task-region {
-      border: 1px solid #d3e3d7;
-      border-radius: 14px;
-      background: #f7fbf7;
-      padding: 12px;
-      display: grid;
-      gap: 10px;
-    }
-    .region-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .region-head h3 {
-      margin: 0;
-      font-size: 15px;
-      color: #244136;
-    }
-    .region-desc {
-      margin: 0;
-      font-size: 12px;
-      color: var(--muted);
-      line-height: 1.45;
-    }
-    .region-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      align-items: start;
-    }
-    .asset-zone-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      align-items: start;
-    }
-    .resource-panel,
-    .upload-asset-panel {
-      border: 1px solid #d8e7dd;
-      border-radius: 12px;
-      background: #fbfefc;
-      padding: 10px;
-      display: grid;
-      gap: 8px;
-      align-content: start;
-      min-height: 132px;
-    }
-    .resource-panel h4,
-    .upload-asset-panel h4 {
-      margin: 0;
-      font-size: 13px;
-      color: #2b3f34;
-    }
-    .drop-zone {
-      border: 1px dashed #96b8a6;
-      border-radius: 12px;
-      background: #f7fcf8;
-      padding: 10px;
-      display: grid;
-      gap: 8px;
-      align-content: start;
-      min-height: 118px;
-      transition: border-color 120ms ease, background-color 120ms ease;
-    }
-    .drop-zone.dragover {
-      border-color: #1f7a63;
-      background: #eaf8f0;
-    }
-    .drop-title {
-      margin: 0;
-      font-size: 13px;
-      color: #2c3f35;
-      font-weight: 600;
-    }
-    .upload-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .drop-action {
-      border: 0;
-      background: #3a6f61;
-      color: #fff;
-      border-radius: 10px;
-      padding: 8px 10px;
-      cursor: pointer;
-      width: fit-content;
-      font-size: 12px;
-    }
-    .drop-hint {
-      font-size: 12px;
-      color: var(--muted);
-      min-height: 18px;
-      word-break: break-word;
-    }
-    .region-submit {
-      margin-top: 0;
-      padding: 8px 12px;
-      font-size: 12px;
-      font-weight: 600;
-      background: linear-gradient(120deg, #1f7a63, #2a8f75);
-    }
-    .resource-list {
-      display: grid;
-      gap: 8px;
-      max-height: 232px;
-      overflow: auto;
-      padding-right: 2px;
-    }
-    .resource-item {
-      border: 1px solid #dce8df;
-      border-radius: 10px;
-      background: #fbfdfb;
-      padding: 8px;
-      display: grid;
-      gap: 8px;
-    }
-    .resource-main {
-      display: grid;
-      gap: 3px;
-    }
-    .resource-title {
-      font-size: 13px;
-      color: #223b30;
-      font-weight: 600;
-      word-break: break-all;
-    }
-    .resource-meta {
-      font-size: 12px;
-      color: #5a6f63;
-      word-break: break-all;
-    }
-    .resource-actions {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .resource-btn {
-      border: 1px solid #bfd6c7;
-      border-radius: 10px;
-      background: #f7fbf8;
-      color: #29463b;
-      font-size: 12px;
-      padding: 7px 11px;
-      cursor: pointer;
-      font-weight: 600;
-      transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
-    }
-    .resource-btn.use-active {
-      background: #b94141;
-      border-color: #b94141;
-      color: #fff;
-    }
-    .resource-btn.delete {
-      background: #fff2f2;
-      border-color: #efcccc;
-      color: #8f3131;
-    }
-    .resource-empty {
-      border: 1px dashed #c9d9ce;
-      border-radius: 10px;
-      background: #f8fcf9;
-      color: var(--muted);
-      font-size: 12px;
-      padding: 9px 10px;
-    }
-    .asset-note {
-      font-size: 12px;
-      color: var(--muted);
-      min-height: 18px;
-    }
-    .section-title {
-      margin: 0;
-      font-size: 15px;
-      color: #244136;
-    }
-    .canvas-config-layout {
-      display: grid;
-      grid-template-columns: 1.25fr 0.95fr;
-      gap: 10px;
-      align-items: start;
-    }
-    .canvas-pane,
-    .param-pane {
-      border: 1px solid #d8e7dd;
-      border-radius: 12px;
-      background: #fbfefc;
-      padding: 10px;
-      display: grid;
-      gap: 10px;
-      align-content: start;
-    }
-    .preview-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
-    .preview-card {
-      border: 1px solid #d5e4db;
-      border-radius: 12px;
-      background: #f9fcfa;
-      padding: 8px;
-      display: grid;
-      gap: 6px;
-    }
-    .preview-card span {
-      font-size: 12px;
-      color: #3f574a;
-    }
-    .preview-img {
-      width: 100%;
-      max-height: 140px;
-      object-fit: contain;
-      border-radius: 8px;
-      border: 1px solid #dbe8df;
-      background: #eff5f0;
-      display: none;
-    }
-    .preview-empty {
-      font-size: 12px;
-      color: var(--muted);
-      min-height: 18px;
-    }
-    .tab-btn {
-      border: 1px solid rgba(31, 122, 99, 0.2);
-      background: #f7fbf8;
-      color: var(--ink);
-      padding: 8px 12px;
-      border-radius: 10px;
-      cursor: pointer;
-      font-weight: 500;
-    }
-    .tab-btn.active {
-      background: var(--accent);
-      color: #fff;
-      border-color: transparent;
-    }
-
-    .form { display: none; gap: 10px; }
-    .form.active { display: grid; }
-
-    label {
-      display: grid;
-      gap: 5px;
-      font-size: 13px;
-      color: var(--muted);
-    }
-
-    input, textarea, select {
-      width: 100%;
-      padding: 10px 11px;
-      border-radius: 10px;
-      border: 1px solid #ccd8cd;
-      background: #fff;
-      color: var(--ink);
-      font-size: 14px;
-      font-family: inherit;
-    }
-
-    textarea {
-      min-height: 100px;
-      resize: vertical;
-      font-family: "IBM Plex Mono", monospace;
-      font-size: 12px;
-    }
-
-    .row2 {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
-
-    .canvas-wrap {
-      width: 100%;
-      border: 1px dashed #9eb9a9;
-      border-radius: 10px;
-      overflow: hidden;
-      background: #f1f6ef;
-      min-height: clamp(260px, 46vh, 620px);
-      display: grid;
-      place-items: center;
-    }
-
-    #visualCanvas, #templateCanvas {
-      width: auto;
-      height: auto;
-      max-width: 100%;
-      max-height: min(74vh, 820px);
-      touch-action: none;
-      cursor: crosshair;
-      display: block;
-    }
-
-    .check-row {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      color: var(--muted);
-      font-size: 13px;
-    }
-    .check-row input { width: auto; }
-
-    .submit-btn {
-      margin-top: 6px;
-      border: 0;
-      background: linear-gradient(120deg, #1f7a63, #2c987d);
-      color: #fff;
-      padding: 11px 12px;
-      border-radius: 10px;
-      cursor: pointer;
-      font-weight: 700;
-      letter-spacing: 0.2px;
-    }
-
-    .hint {
-      font-size: 12px;
-      color: var(--muted);
-      line-height: 1.45;
-    }
-
-    .status-line {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 8px;
-      margin-bottom: 10px;
-    }
-
-    .metric {
-      background: #f7faf6;
-      border: 1px solid #dde8dc;
-      border-radius: 10px;
-      padding: 8px 10px;
-    }
-    .metric .k {
-      display: block;
-      font-size: 12px;
-      color: var(--muted);
-      margin-bottom: 4px;
-    }
-    .metric .v {
-      font-family: "IBM Plex Mono", monospace;
-      font-size: 14px;
-      color: var(--ink);
-    }
-
-    .progress-track {
-      height: 12px;
-      background: #e6eee8;
-      border-radius: 999px;
-      overflow: hidden;
-      border: 1px solid #d4e2d8;
-    }
-    .progress-bar {
-      width: 0%;
-      height: 100%;
-      background: linear-gradient(90deg, #1f7a63, #82cb91);
-      transition: width 240ms ease;
-    }
-
-    .job-msg {
-      margin: 10px 0 12px;
-      font-size: 13px;
-      color: var(--muted);
-      min-height: 20px;
-    }
-
-    .log, .jobs {
-      background: #f8faf8;
-      border-radius: 10px;
-      border: 1px solid #dfebdf;
-      padding: 10px;
-      height: 230px;
-      overflow: auto;
-      font-family: "IBM Plex Mono", monospace;
-      font-size: 12px;
-      line-height: 1.45;
-      white-space: pre-wrap;
-    }
-
-    .jobs { height: 160px; }
-    .log-line { margin-bottom: 7px; }
-    .job-item {
-      margin-bottom: 8px;
-      border: 1px solid #dce8df;
-      border-radius: 10px;
-      background: #fbfdfb;
-      padding: 8px;
-      cursor: pointer;
-    }
-    .job-item.running {
-      border-color: #6fb388;
-      background: #eef9f1;
-      color: #1f7a36;
-    }
-    .job-item.selected {
-      border-color: #1f7a63;
-      box-shadow: 0 0 0 1px rgba(31, 122, 99, 0.12);
-    }
-    .job-time {
-      font-size: 11px;
-      color: #5a6f63;
-      margin-top: 4px;
-    }
-    .preview-box {
-      margin-top: 10px;
-      border: 1px solid #dce8df;
-      border-radius: 10px;
-      background: #fbfdfb;
-      padding: 8px;
-      min-height: 80px;
-      max-height: 220px;
-      overflow: auto;
-    }
-    .preview-item {
-      margin-bottom: 10px;
-      border-bottom: 1px dashed #dce8df;
-      padding-bottom: 8px;
-    }
-    .preview-item:last-child {
-      margin-bottom: 0;
-      border-bottom: 0;
-      padding-bottom: 0;
-    }
-    .preview-thumb {
-      width: 100%;
-      max-height: 160px;
-      object-fit: contain;
-      border: 1px solid #dce8df;
-      border-radius: 8px;
-      background: #f1f5f2;
-      margin-top: 6px;
-    }
-    .ok { color: var(--accent); }
-    .warn { color: var(--warn); }
-    .err { color: var(--danger); }
-
-    @media (max-width: 980px) {
-      .shell { grid-template-columns: 1fr; }
-      .status-line { grid-template-columns: 1fr 1fr; }
-      .row2 { grid-template-columns: 1fr; }
-      .region-grid { grid-template-columns: 1fr; }
-      .asset-zone-grid { grid-template-columns: 1fr; }
-      .canvas-config-layout { grid-template-columns: 1fr; }
-      .preview-grid { grid-template-columns: 1fr; }
-      .canvas-wrap { min-height: 220px; }
-      #visualCanvas, #templateCanvas { max-height: 56vh; }
-      .auth-wrap { justify-items: stretch; }
-      .auth-row { width: 100%; grid-template-columns: 1fr; }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94A3B8;
     }
   </style>
-</head>
-<body>
-  <main class="shell">
-    <section class="hero">
-      <div>
-        <h1>SAM3 批量标注门户</h1>
-        <p>支持单图示例框找同类 + 文本批量 + 点位批量，实时查看任务进度与结果。</p>
-      </div>
-      <div class="auth-wrap">
-        <span class="badge">FastAPI + WebSocket + Batch Jobs</span>
-        <div class="auth-row">
-          <input id="authUserInput" type="text" placeholder="用户名（如 sk / lsl）" />
-          <button id="saveUserBtn" class="tiny-btn" type="button">保存用户</button>
-        </div>
-        <div id="authUserInfo" class="auth-user">当前用户: -</div>
-      </div>
-    </section>
-
-    <section class="panel">
-      <h2>新建任务</h2>
-      <div class="tabs">
-        <button id="tabTemplate" class="tab-btn active" type="button">模板贴图批量</button>
-        <button id="tabText" class="tab-btn" type="button">文本提示批量</button>
-        <button id="tabVisual" class="tab-btn" type="button">单图示例框</button>
-        <button id="tabPoints" class="tab-btn" type="button">点提示批量</button>
-      </div>
-      <div class="task-layout">
-        <section class="task-region">
-          <div class="region-head">
-            <h3>第一大区域：数据集区域</h3>
-            <button id="refreshStorageBtn" class="drop-action" type="button">刷新列表</button>
-          </div>
-          <p class="region-desc">支持拖拽 ZIP 上传；已上传数据集以列表展示。每个数据集都可单独“使用/取消使用”和“删除”，同一任务可使用多个数据集。</p>
-          <div class="region-grid">
-            <div id="datasetDropZone" class="drop-zone">
-              <p class="drop-title">数据集 ZIP 拖拽上传区域</p>
-              <div class="upload-actions">
-                <button id="pickDatasetZipBtn" class="drop-action" type="button">选择 ZIP</button>
-                <button id="uploadDatasetBtn" class="submit-btn region-submit" type="button">上传并解压</button>
-              </div>
-              <input id="datasetZipInput" type="file" accept=".zip,application/zip" style="display:none;" />
-              <div id="datasetDropHint" class="drop-hint">拖拽 ZIP 到此区域，或点击“选择 ZIP”后再上传</div>
-            </div>
-            <div class="resource-panel">
-              <h4>已上传数据集列表</h4>
-              <div id="datasetList" class="resource-list"></div>
-            </div>
-          </div>
-          <input id="uploadedImageDir" type="hidden" />
-          <div id="datasetInfo" class="asset-note">请在列表中点击“使用”选择数据集。</div>
-        </section>
-
-        <section class="task-region">
-          <div class="region-head">
-            <h3>第二大区域：示例图 / 扣图资源管理区域</h3>
-          </div>
-          <p class="region-desc">示例图和扣图均使用“上传区 + 已上传列表”形式管理。点击“使用”后按钮变为红色“取消使用”，再次点击可取消。</p>
-          <div class="asset-zone-grid">
-            <div class="upload-asset-panel">
-              <div id="referenceDropZone" class="drop-zone">
-                <p class="drop-title">示例图拖拽上传区域</p>
-                <button id="pickReferenceUploadBtn" class="drop-action" type="button">选择示例图</button>
-                <input id="referenceUploadInput" type="file" accept="image/*" style="display:none;" />
-                <div id="referenceDropHint" class="drop-hint">拖拽图片到此区域，上传后可在列表中“使用”</div>
-              </div>
-              <h4>示例图列表</h4>
-              <div id="referenceAssetList" class="resource-list"></div>
-            </div>
-            <div class="upload-asset-panel">
-              <div id="templateDropZone" class="drop-zone">
-                <p class="drop-title">扣图拖拽上传区域</p>
-                <button id="pickTemplateUploadBtn" class="drop-action" type="button">选择扣图</button>
-                <input id="templateUploadInput" type="file" accept="image/*" style="display:none;" />
-                <div id="templateDropHint" class="drop-hint">拖拽 PNG/JPG 到此区域，上传后可在列表中“使用”</div>
-              </div>
-              <h4>扣图列表</h4>
-              <div id="templateAssetList" class="resource-list"></div>
-            </div>
-          </div>
-          <div id="assetInfo" class="asset-note">可直接复用历史上传资源。</div>
-        </section>
-      </div>
-
-      <form id="visualForm" class="form">
-        <label>上传图像
-          <input name="image" id="visualImageInput" type="file" accept="image/*" required />
-        </label>
-        <div class="row2">
-          <label>conf
-            <input name="conf" type="number" min="0" max="1" step="0.01" value="0.25" />
-          </label>
-          <label>标签名（写入 XML/JSON）
-            <input name="prompt_label" value="object" />
-          </label>
-        </div>
-        <label class="check-row"><input name="half" type="checkbox" checked />half 精度</label>
-        <p class="hint">在下方画布拖拽一个框，框住一个示例目标，模型会分割整图中同类目标。</p>
-        <div class="canvas-wrap">
-          <canvas id="visualCanvas"></canvas>
-        </div>
-        <div class="row2">
-          <label>示例框 x1,y1
-            <input id="bboxMin" type="text" value="-" readonly />
-          </label>
-          <label>示例框 x2,y2
-            <input id="bboxMax" type="text" value="-" readonly />
-          </label>
-        </div>
-        <div class="row2">
-          <button class="submit-btn" type="submit">分割同类目标</button>
-          <button id="clearBoxBtn" class="submit-btn" type="button" style="background:#607065;">清除框选</button>
-        </div>
-        <div id="visualResult" class="hint"></div>
-      </form>
-
-      <form id="templateForm" class="form active">
-        <input name="reference_image" id="templateReferencePath" type="hidden" />
-        <input name="template_image" id="templateImagePath" type="hidden" />
-        <h3 class="section-title">第三大区域：画布与参数配置区域</h3>
-        <div class="canvas-config-layout">
-          <div class="canvas-pane">
-            <div class="preview-grid">
-              <div class="preview-card">
-                <span>示例图预览</span>
-                <img id="referencePreviewImg" class="preview-img" alt="reference preview" />
-                <div id="referencePreviewEmpty" class="preview-empty">尚未使用示例图</div>
-              </div>
-              <div class="preview-card">
-                <span>扣图预览</span>
-                <img id="templatePreviewImg" class="preview-img" alt="template preview" />
-                <div id="templatePreviewEmpty" class="preview-empty">尚未使用扣图</div>
-              </div>
-            </div>
-            <button id="clearTemplateBoxBtn" class="submit-btn" type="button" style="margin-top:0;background:#607065;">清除框选</button>
-            <p class="hint">若已“使用”扣图，将直接贴图；否则请先“使用”示例图并在画布中框选目标，系统先抠图再批量贴图。</p>
-            <div class="canvas-wrap">
-              <canvas id="templateCanvas"></canvas>
-            </div>
-            <div class="row2">
-              <label>示例框 x1,y1
-                <input id="templateBboxMin" type="text" value="-" readonly />
-              </label>
-              <label>示例框 x2,y2
-                <input id="templateBboxMax" type="text" value="-" readonly />
-              </label>
-            </div>
-          </div>
-
-          <div class="param-pane">
-            <div class="row2">
-              <label>贴图固定位置 paste_x
-                <input name="paste_x" type="number" value="8" />
-              </label>
-              <label>贴图固定位置 paste_y
-                <input name="paste_y" type="number" value="8" />
-              </label>
-            </div>
-            <div class="row2">
-              <label>conf
-                <input name="conf" type="number" min="0" max="1" step="0.01" value="0.25" />
-              </label>
-              <label>标签名（写入 XML/JSON）
-                <input name="prompt_label" value="object" />
-              </label>
-            </div>
-            <label>贴图实例过滤 IoU（建议 0.5~0.8）
-              <input name="paste_filter_iou" type="number" min="0" max="1" step="0.01" value="0.60" />
-            </label>
-            <label class="check-row"><input name="recursive" type="checkbox" />递归扫描子目录</label>
-            <label class="check-row"><input name="save_visualization" type="checkbox" />保存贴图预览图</label>
-            <label class="check-row"><input name="save_result_visualization" type="checkbox" />保存预测结果图像</label>
-            <label class="check-row"><input name="exclude_paste_instance" type="checkbox" checked />自动过滤贴图本体实例</label>
-            <button class="submit-btn" type="submit">启动模板贴图批量任务</button>
-          </div>
-        </div>
-      </form>
-
-      <form id="textForm" class="form">
-        <label>提示词（多个用逗号分隔）
-          <input name="prompt" placeholder="person, helmet" required />
-        </label>
-        <label>conf
-          <input name="conf" type="number" min="0" max="1" step="0.01" value="0.25" />
-        </label>
-        <label class="check-row"><input name="recursive" type="checkbox" />递归扫描子目录</label>
-        <label class="check-row"><input name="save_visualization" type="checkbox" />保存可视化结果</label>
-        <button class="submit-btn" type="submit">启动文本任务</button>
-      </form>
-
-      <form id="pointsForm" class="form">
-        <label>conf
-          <input name="conf" type="number" min="0" max="1" step="0.01" value="0.25" />
-        </label>
-        <label>点提示来源
-          <select name="points_source_mode" id="pointsMode">
-            <option value="global">统一点位（每张图使用同一组点）</option>
-            <option value="file">配置文件（每图不同）</option>
-            <option value="dir">配置目录（每图一个json）</option>
-          </select>
-        </label>
-        <label id="globalPointsWrap">统一点位 JSON（支持 target_id: 0/1/...）
-          <textarea name="global_points">[
-  {"x": 900, "y": 370, "label": 1, "target_id": 0}
-]</textarea>
-        </label>
-        <label id="pointsFileWrap" style="display:none;">点位配置文件路径（JSON）
-          <input name="points_file" placeholder="datasets/myset/files/points_map.json" />
-        </label>
-        <label id="pointsDirWrap" style="display:none;">点位配置目录（每图一个JSON）
-          <input name="points_dir" placeholder="datasets/myset/files/points_dir" />
-        </label>
-        <label class="check-row"><input name="recursive" type="checkbox" />递归扫描子目录</label>
-        <label class="check-row"><input name="save_visualization" type="checkbox" />保存可视化结果</label>
-        <label class="check-row"><input name="allow_default_points" type="checkbox" checked />缺少点位时跳过该图（不中断任务）</label>
-        <p class="hint">
-          配置文件格式示例：{"images":{"a.jpg":[{"x":120,"y":90,"label":1,"target_id":0}]},"default":[{"x":80,"y":60,"label":1,"target_id":1}]}
-        </p>
-        <button class="submit-btn" type="submit">启动点位任务</button>
-      </form>
-    </section>
-
-    <section class="panel">
-      <h2>任务进度</h2>
-      <div class="status-line">
-        <div class="metric"><span class="k">Job ID</span><span class="v" id="jobId">-</span></div>
-        <div class="metric"><span class="k">状态</span><span class="v" id="jobStatus">idle</span></div>
-        <div class="metric"><span class="k">已处理</span><span class="v" id="jobProcessed">0/0</span></div>
-        <div class="metric"><span class="k">失败</span><span class="v" id="jobFailed">0</span></div>
-      </div>
-      <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
-      <div id="jobMessage" class="job-msg">等待任务启动...</div>
-      <button id="downloadResultBtn" class="submit-btn" type="button" style="margin-top:0;background:#335f53;">下载选中任务结果 ZIP</button>
-      <div id="logBox" class="log"></div>
-      <h2 style="margin-top:14px;">最近任务</h2>
-      <div id="jobsBox" class="jobs"></div>
-      <h2 style="margin-top:14px;">任务结果预览</h2>
-      <div id="resultPreviewBox" class="preview-box">请选择一个任务查看结果</div>
-    </section>
-  </main>
 
   <script>
-    const tabVisual = document.getElementById("tabVisual");
-    const tabTemplate = document.getElementById("tabTemplate");
-    const tabText = document.getElementById("tabText");
-    const tabPoints = document.getElementById("tabPoints");
-    const visualForm = document.getElementById("visualForm");
-    const templateForm = document.getElementById("templateForm");
-    const textForm = document.getElementById("textForm");
-    const pointsForm = document.getElementById("pointsForm");
-    const pointsMode = document.getElementById("pointsMode");
-    const authUserInput = document.getElementById("authUserInput");
-    const saveUserBtn = document.getElementById("saveUserBtn");
-    const authUserInfo = document.getElementById("authUserInfo");
-    const datasetZipInput = document.getElementById("datasetZipInput");
-    const datasetDropZone = document.getElementById("datasetDropZone");
-    const datasetDropHint = document.getElementById("datasetDropHint");
-    const pickDatasetZipBtn = document.getElementById("pickDatasetZipBtn");
-    const uploadDatasetBtn = document.getElementById("uploadDatasetBtn");
-    const uploadedImageDir = document.getElementById("uploadedImageDir");
-    const datasetList = document.getElementById("datasetList");
-    const refreshStorageBtn = document.getElementById("refreshStorageBtn");
-    const datasetInfo = document.getElementById("datasetInfo");
-    const referenceAssetList = document.getElementById("referenceAssetList");
-    const templateAssetList = document.getElementById("templateAssetList");
-    const assetInfo = document.getElementById("assetInfo");
-
-    const visualImageInput = document.getElementById("visualImageInput");
-    const visualCanvas = document.getElementById("visualCanvas");
-    const clearBoxBtn = document.getElementById("clearBoxBtn");
-    const visualResult = document.getElementById("visualResult");
-    const bboxMin = document.getElementById("bboxMin");
-    const bboxMax = document.getElementById("bboxMax");
-
-    const templateCanvas = document.getElementById("templateCanvas");
-    const templateReferencePath = document.getElementById("templateReferencePath");
-    const templateImagePath = document.getElementById("templateImagePath");
-    const clearTemplateBoxBtn = document.getElementById("clearTemplateBoxBtn");
-    const templateBboxMin = document.getElementById("templateBboxMin");
-    const templateBboxMax = document.getElementById("templateBboxMax");
-    const referenceDropZone = document.getElementById("referenceDropZone");
-    const templateDropZone = document.getElementById("templateDropZone");
-    const pickReferenceUploadBtn = document.getElementById("pickReferenceUploadBtn");
-    const pickTemplateUploadBtn = document.getElementById("pickTemplateUploadBtn");
-    const referenceUploadInput = document.getElementById("referenceUploadInput");
-    const templateUploadInput = document.getElementById("templateUploadInput");
-    const referenceDropHint = document.getElementById("referenceDropHint");
-    const templateDropHint = document.getElementById("templateDropHint");
-    const referencePreviewImg = document.getElementById("referencePreviewImg");
-    const templatePreviewImg = document.getElementById("templatePreviewImg");
-    const referencePreviewEmpty = document.getElementById("referencePreviewEmpty");
-    const templatePreviewEmpty = document.getElementById("templatePreviewEmpty");
-
-    const globalPointsWrap = document.getElementById("globalPointsWrap");
-    const pointsFileWrap = document.getElementById("pointsFileWrap");
-    const pointsDirWrap = document.getElementById("pointsDirWrap");
-
-    const jobIdEl = document.getElementById("jobId");
-    const jobStatusEl = document.getElementById("jobStatus");
-    const jobProcessedEl = document.getElementById("jobProcessed");
-    const jobFailedEl = document.getElementById("jobFailed");
-    const jobMessageEl = document.getElementById("jobMessage");
-    const progressBar = document.getElementById("progressBar");
-    const logBox = document.getElementById("logBox");
-    const jobsBox = document.getElementById("jobsBox");
-    const downloadResultBtn = document.getElementById("downloadResultBtn");
-    const resultPreviewBox = document.getElementById("resultPreviewBox");
-
-    const tabMap = {
-      visual: { btn: tabVisual, form: visualForm },
-      template: { btn: tabTemplate, form: templateForm },
-      text: { btn: tabText, form: textForm },
-      points: { btn: tabPoints, form: pointsForm },
-    };
-
-    const visualCtx = visualCanvas.getContext("2d");
-    const templateCtx = templateCanvas.getContext("2d");
-    const visualState = { image: null, box: null, drawing: false, startX: 0, startY: 0, scaleX: 1, scaleY: 1, predictions: [] };
-    const templateState = { image: null, box: null, drawing: false, startX: 0, startY: 0, scaleX: 1, scaleY: 1 };
-
-    let ws = null;
-    let pollTimer = null;
-    let selectedImageDir = "";
-    let selectedImageDirs = [];
-    let selectedReferenceAssetPath = "";
-    let selectedTemplateAssetPath = "";
-    let stagedDatasetZipFile = null;
-    let selectedJobId = "";
-    let downloadInProgress = false;
-    let selectedJobEventId = -1;
-    let previewRenderToken = 0;
-    let lastJobs = [];
-    let datasetItems = [];
-    let referenceAssetItems = [];
-    let templateAssetItems = [];
-    const USER_STORAGE_KEY = "sam3_auth_user";
-    const DATASET_STORAGE_KEY = "sam3_selected_datasets";
-    const LEGACY_DATASET_STORAGE_KEY = "sam3_selected_dataset";
-    const REFERENCE_ASSET_STORAGE_KEY = "sam3_selected_reference_asset";
-    const TEMPLATE_ASSET_STORAGE_KEY = "sam3_selected_template_asset";
-
-    const now = () => new Date().toLocaleTimeString();
-    const appendLog = (msg, cls = "") => {
-      const line = document.createElement("div");
-      line.className = `log-line ${cls}`;
-      line.textContent = `[${now()}] ${msg}`;
-      logBox.appendChild(line);
-      logBox.scrollTop = logBox.scrollHeight;
-    };
-    const getAuthUser = () => (authUserInput.value || "").toString().trim();
-    const buildAuthHeaders = (headers = {}) => {
-      const username = getAuthUser();
-      if (!username) return { ...headers };
-      return { ...headers, "X-Auth-User": username };
-    };
-    const ensureAuthUser = () => {
-      const username = getAuthUser();
-      if (!username) throw new Error("请先填写用户名");
-      return username;
-    };
-    const parseErrorDetail = async (res) => {
-      try {
-        const data = await res.json();
-        if (data && typeof data === "object") {
-          return data.detail || data.error || JSON.stringify(data);
-        }
-      } catch (_) {}
-      const text = await res.text();
-      return text || `HTTP ${res.status}`;
-    };
-    const fmtTime = (v) => {
-      if (!v) return "-";
-      const d = new Date(v);
-      if (Number.isNaN(d.getTime())) return "-";
-      return d.toLocaleString();
-    };
-    const getSavedDatasetDirs = () => {
-      try {
-        const raw = localStorage.getItem(DATASET_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            return parsed.map((x) => String(x || "").trim()).filter(Boolean);
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            primary: { 50: '#eef2ff', 100: '#e0e7ff', 200: '#c7d2fe', 300: '#a5b4fc', 400: '#818cf8', 500: '#6366f1', 600: '#4f46e5', 900: '#312e81', 950: '#1e1b4b' },
+            cta: { 400: '#34d399', 500: '#10b981', 600: '#059669' },
+            dark: '#1e1b4b',
+            surface: '#ffffff'
           }
         }
-      } catch (_) {}
-      const legacy = (localStorage.getItem(LEGACY_DATASET_STORAGE_KEY) || "").toString().trim();
-      return legacy ? [legacy] : [];
-    };
-    const ensureSelectedImageDirs = () => {
-      if (!selectedImageDirs.length) throw new Error("请先在数据集区域至少使用一个数据集");
-      return [...selectedImageDirs];
-    };
-    const setSelectedImageDirs = (imageDirs, persist = true) => {
-      const clean = Array.from(
-        new Set(
-          (Array.isArray(imageDirs) ? imageDirs : [])
-            .map((x) => (x || "").toString().trim())
-            .filter(Boolean)
-        )
-      );
-      selectedImageDirs = clean;
-      selectedImageDir = selectedImageDirs[0] || "";
-      uploadedImageDir.value = selectedImageDirs.join(",");
-      if (!selectedImageDirs.length) {
-        datasetInfo.textContent = "请在列表中点击“使用”选择数据集。";
-      } else if (selectedImageDirs.length === 1) {
-        datasetInfo.textContent = `当前任务数据集: ${selectedImageDirs[0]}`;
-      } else {
-        datasetInfo.textContent = `当前任务数据集(${selectedImageDirs.length}个): ${selectedImageDirs.join(" | ")}`;
       }
-      if (persist) {
-        if (selectedImageDirs.length) localStorage.setItem(DATASET_STORAGE_KEY, JSON.stringify(selectedImageDirs));
-        else localStorage.removeItem(DATASET_STORAGE_KEY);
-        localStorage.removeItem(LEGACY_DATASET_STORAGE_KEY);
-      }
-    };
-    const currentSelectedJob = () => {
-      if (!selectedJobId) return null;
-      return lastJobs.find((x) => x.job_id === selectedJobId) || null;
-    };
-    const syncDownloadButtonState = () => {
-      if (downloadInProgress) {
-        downloadResultBtn.disabled = true;
-        downloadResultBtn.textContent = "下载中...";
-        return;
-      }
-      const selected = currentSelectedJob();
-      const canDownload = !!selected && selected.status === "completed";
-      downloadResultBtn.disabled = !canDownload;
-      downloadResultBtn.textContent = "下载选中任务结果 ZIP";
-    };
-    const renderEmptyResourceList = (container, text) => {
-      container.innerHTML = `<div class="resource-empty">${text}</div>`;
-    };
-    const updateAssetInfo = () => {
-      const refText = selectedReferenceAssetPath ? `示例图已使用: ${selectedReferenceAssetPath}` : "示例图未使用";
-      const tplText = selectedTemplateAssetPath ? `扣图已使用: ${selectedTemplateAssetPath}` : "扣图未使用";
-      assetInfo.textContent = `${refText} | ${tplText}`;
-    };
-    const renderDatasetList = () => {
-      if (!datasetItems.length) {
-        renderEmptyResourceList(datasetList, "暂无数据集");
-        return;
-      }
-      datasetList.innerHTML = "";
-      datasetItems.forEach((item) => {
-        const dir = (item.image_dir || "").toString().trim();
-        const inUse = selectedImageDirs.includes(dir);
-        const row = document.createElement("div");
-        row.className = "resource-item";
-        row.innerHTML = `
-          <div class="resource-main">
-            <div class="resource-title">${item.dataset_id || "-"}</div>
-            <div class="resource-meta">${item.total_images || 0} 张 | ${fmtTime(item.uploaded_at)} | ${dir}</div>
+    }
+  </script>
+</head>
+
+<body class="min-h-screen relative text-slate-800">
+
+  <div id="app" v-cloak class="flex flex-col h-screen overflow-hidden">
+    <!-- Top Nav -->
+    <header class="bg-surface shadow-[0_1px_3px_0_rgba(0,0,0,0.05)] border-b border-slate-100 shrink-0 z-20">
+      <div class="max-w-screen-2xl mx-auto px-4 h-16 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div class="w-8 h-8 rounded-lg bg-primary-500 text-white flex items-center justify-center">
+            <i data-lucide="layers"></i>
           </div>
-          <div class="resource-actions">
-            <button class="resource-btn ${inUse ? "use-active" : ""}" type="button">${inUse ? "取消使用" : "使用"}</button>
-            <button class="resource-btn delete" type="button">删除</button>
+          <div>
+            <h1 class="font-mono font-semibold text-lg text-slate-900 leading-tight">SAM3 Workspace</h1>
+            <p class="text-xs text-slate-500">Batch Annotation & Segmentation</p>
           </div>
-        `;
-        const [useBtn, deleteBtn] = row.querySelectorAll("button");
-        useBtn.addEventListener("click", () => {
-          const next = inUse
-            ? selectedImageDirs.filter((x) => x !== dir)
-            : [...selectedImageDirs, dir];
-          setSelectedImageDirs(next, true);
-          renderDatasetList();
-        });
-        deleteBtn.addEventListener("click", async () => {
-          try {
-            ensureAuthUser();
-            if (!item.dataset_id) throw new Error("未找到对应数据集");
-            const ok = confirm(`确认删除数据集 ${item.dataset_id} 吗？`);
-            if (!ok) return;
-            const res = await fetch(`/api/storage/datasets/${encodeURIComponent(item.dataset_id)}`, {
-              method: "DELETE",
-              headers: buildAuthHeaders(),
-            });
-            if (!res.ok) throw new Error(await parseErrorDetail(res));
-            setSelectedImageDirs(selectedImageDirs.filter((x) => x !== dir), true);
-            await refreshStorageData();
-            appendLog(`已删除数据集: ${item.dataset_id}`, "ok");
-          } catch (err) {
-            appendLog(`删除失败: ${err.message}`, "err");
-          }
-        });
-        datasetList.appendChild(row);
-      });
-    };
-    const renderReferenceAssetList = () => {
-      if (!referenceAssetItems.length) {
-        renderEmptyResourceList(referenceAssetList, "暂无示例图");
-        return;
-      }
-      referenceAssetList.innerHTML = "";
-      referenceAssetItems.forEach((item) => {
-        const path = (item.path || "").toString().trim();
-        const inUse = selectedReferenceAssetPath === path;
-        const row = document.createElement("div");
-        row.className = "resource-item";
-        row.innerHTML = `
-          <div class="resource-main">
-            <div class="resource-title">${item.filename || "-"}</div>
-            <div class="resource-meta">${fmtTime(item.uploaded_at)} | ${path}</div>
+        </div>
+
+        <div class="flex items-center gap-4">
+          <div
+            class="flex items-center gap-2 bg-slate-50 rounded-lg p-1 border border-slate-200 focus-within:border-primary-400 focus-within:ring-1 focus-within:ring-primary-200 transition-all">
+            <input type="text" v-model="authUsername" placeholder="Username (e.g. sk)"
+              class="bg-transparent text-sm px-2 py-1 outline-none text-slate-700 w-32 font-mono">
+            <button @click="saveAuth"
+              class="px-3 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded transition-colors cursor-pointer">
+              Login
+            </button>
           </div>
-          <div class="resource-actions">
-            <button class="resource-btn ${inUse ? "use-active" : ""}" type="button">${inUse ? "取消使用" : "使用"}</button>
-            <button class="resource-btn delete" type="button">删除</button>
+          <div class="flex items-center gap-2 text-xs font-mono py-1.5 px-3 rounded-full transition-colors"
+            :class="loggedInUser ? 'bg-indigo-50 text-primary-600 border border-indigo-100' : 'bg-rose-50 text-rose-600 border border-rose-100'">
+            <span class="w-2 h-2 rounded-full" :class="loggedInUser ? 'bg-primary-500' : 'bg-rose-400'"></span>
+            {{ loggedInUser ? loggedInUser : 'Logged Out' }}
           </div>
-        `;
-        const [useBtn, deleteBtn] = row.querySelectorAll("button");
-        useBtn.addEventListener("click", async () => {
-          const next = inUse ? "" : path;
-          await setSelectedReferenceAsset(next, true, false);
-          renderReferenceAssetList();
-          updateAssetInfo();
-        });
-        deleteBtn.addEventListener("click", async () => {
-          try {
-            ensureAuthUser();
-            const ok = confirm("确认删除该示例图资产吗？");
-            if (!ok) return;
-            const url = new URL("/api/storage/assets", location.origin);
-            url.searchParams.set("path", path);
-            const res = await fetch(url.toString(), { method: "DELETE", headers: buildAuthHeaders() });
-            if (!res.ok) throw new Error(await parseErrorDetail(res));
-            if (selectedReferenceAssetPath === path) await setSelectedReferenceAsset("", true, true);
-            await refreshStorageData();
-            appendLog("示例图资产已删除", "ok");
-          } catch (err) {
-            appendLog(`删除失败: ${err.message}`, "err");
-          }
-        });
-        referenceAssetList.appendChild(row);
-      });
-    };
-    const renderTemplateAssetList = () => {
-      if (!templateAssetItems.length) {
-        renderEmptyResourceList(templateAssetList, "暂无扣图");
-        return;
-      }
-      templateAssetList.innerHTML = "";
-      templateAssetItems.forEach((item) => {
-        const path = (item.path || "").toString().trim();
-        const inUse = selectedTemplateAssetPath === path;
-        const row = document.createElement("div");
-        row.className = "resource-item";
-        row.innerHTML = `
-          <div class="resource-main">
-            <div class="resource-title">${item.filename || "-"}</div>
-            <div class="resource-meta">${fmtTime(item.uploaded_at)} | ${path}</div>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-screen-2xl mx-auto w-full p-4 grid grid-cols-12 gap-5 flex-1 overflow-hidden">
+
+      <!-- Left Sidebar: Assets Manager -->
+      <aside class="col-span-12 xl:col-span-3 lg:col-span-4 flex flex-col gap-4 overflow-y-auto h-full pr-2">
+
+        <!-- Datasets -->
+        <div class="bg-surface rounded-xl border border-slate-200 shadow-sm p-4 flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2">
+              <i data-lucide="folder" class="w-4 h-4 text-primary-500"></i> Datasets
+            </h2>
+            <button @click="refreshStorage" title="Refresh"
+              class="text-slate-400 hover:text-primary-500 transition-colors cursor-pointer p-1">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            </button>
           </div>
-          <div class="resource-actions">
-            <button class="resource-btn ${inUse ? "use-active" : ""}" type="button">${inUse ? "取消使用" : "使用"}</button>
-            <button class="resource-btn delete" type="button">删除</button>
+
+          <div class="relative group">
+            <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+              accept=".zip,application/zip" @change="e => handleDatasetUpload(e.target)">
+            <div
+              class="border border-dashed border-slate-300 rounded-lg p-3 text-center group-hover:bg-slate-50 group-hover:border-primary-400 transition-colors bg-slate-50/30">
+              <p class="text-[12px] text-slate-500 font-medium">Upload ZIP or drag here</p>
+            </div>
           </div>
-        `;
-        const [useBtn, deleteBtn] = row.querySelectorAll("button");
-        useBtn.addEventListener("click", async () => {
-          const next = inUse ? "" : path;
-          setSelectedTemplateAsset(next, true, false);
-          renderTemplateAssetList();
-          updateAssetInfo();
-        });
-        deleteBtn.addEventListener("click", async () => {
-          try {
-            ensureAuthUser();
-            const ok = confirm("确认删除该扣图资产吗？");
-            if (!ok) return;
-            const url = new URL("/api/storage/assets", location.origin);
-            url.searchParams.set("path", path);
-            const res = await fetch(url.toString(), { method: "DELETE", headers: buildAuthHeaders() });
-            if (!res.ok) throw new Error(await parseErrorDetail(res));
-            if (selectedTemplateAssetPath === path) setSelectedTemplateAsset("", true, true);
-            await refreshStorageData();
-            appendLog("扣图资产已删除", "ok");
-          } catch (err) {
-            appendLog(`删除失败: ${err.message}`, "err");
-          }
-        });
-        templateAssetList.appendChild(row);
-      });
-    };
-    const refreshStorageData = async () => {
-      if (!getAuthUser()) {
-        datasetItems = [];
-        referenceAssetItems = [];
-        templateAssetItems = [];
-        setSelectedImageDirs([], false);
-        await setSelectedReferenceAsset("", false, true);
-        setSelectedTemplateAsset("", false, true);
-        renderDatasetList();
-        renderReferenceAssetList();
-        renderTemplateAssetList();
-        updateAssetInfo();
-        return;
-      }
-      const [dsRes, refRes, tplRes] = await Promise.all([
-        fetch("/api/storage/datasets", { headers: buildAuthHeaders() }),
-        fetch("/api/storage/assets?category=template_reference", { headers: buildAuthHeaders() }),
-        fetch("/api/storage/assets?category=template_patch", { headers: buildAuthHeaders() }),
-      ]);
-      if (!dsRes.ok) throw new Error(await parseErrorDetail(dsRes));
-      if (!refRes.ok) throw new Error(await parseErrorDetail(refRes));
-      if (!tplRes.ok) throw new Error(await parseErrorDetail(tplRes));
-      const datasets = await dsRes.json();
-      const refs = await refRes.json();
-      const tpls = await tplRes.json();
-      datasetItems = Array.isArray(datasets) ? datasets : [];
-      referenceAssetItems = Array.isArray(refs) ? refs : [];
-      templateAssetItems = Array.isArray(tpls) ? tpls : [];
 
-      const availableDirs = new Set(datasetItems.map((x) => (x.image_dir || "").toString().trim()).filter(Boolean));
-      const savedDirs = getSavedDatasetDirs().filter((x) => availableDirs.has(x));
-      setSelectedImageDirs(savedDirs, false);
-      renderDatasetList();
+          <div class="flex flex-col gap-1.5 max-h-[30vh] overflow-y-auto">
+            <div v-if="!datasets.length"
+              class="text-[11px] text-slate-400 text-center py-2 border border-slate-100 rounded-md border-dashed">No
+              datasets found</div>
 
-      const savedReference = (localStorage.getItem(REFERENCE_ASSET_STORAGE_KEY) || "").toString().trim();
-      const hasSavedReference = referenceAssetItems.some((x) => (x.path || "").toString().trim() === savedReference);
-      await setSelectedReferenceAsset(hasSavedReference ? savedReference : "", false, true);
-      renderReferenceAssetList();
+            <div v-for="ds in datasets" :key="ds.dataset_id"
+              class="group text-sm p-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2"
+              :class="selectedDatasets.includes(ds.image_dir) ? 'border-primary-500 bg-primary-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
+              @click="toggleDatasetSelection(ds.image_dir)">
+              <div class="overflow-hidden">
+                <div class="font-mono text-[12px] text-slate-800 truncate" :title="ds.dataset_id">{{ ds.dataset_id }}
+                </div>
+                <div class="text-[10px] text-slate-500 mt-[2px] truncate">{{ ds.total_images }} imgs | {{
+                  formatTimeShort(ds.uploaded_at) }}</div>
+              </div>
+              <button @click.stop="deleteDataset(ds.dataset_id)"
+                class="text-slate-300 hover:text-rose-500 p-1 rounded-md hover:bg-rose-50 transition-colors cursor-pointer opacity-0 group-hover:opacity-100 flex-shrink-0">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+        </div>
 
-      const savedTemplate = (localStorage.getItem(TEMPLATE_ASSET_STORAGE_KEY) || "").toString().trim();
-      const hasSavedTemplate = templateAssetItems.some((x) => (x.path || "").toString().trim() === savedTemplate);
-      setSelectedTemplateAsset(hasSavedTemplate ? savedTemplate : "", false, true);
-      renderTemplateAssetList();
-      updateAssetInfo();
-    };
-    const refreshAuthInfo = async () => {
-      const username = getAuthUser();
-      if (!username) {
-        authUserInfo.textContent = "当前用户: -";
-        return;
-      }
-      try {
-        const res = await fetch("/api/auth/me", { headers: buildAuthHeaders() });
-        if (!res.ok) throw new Error(await parseErrorDetail(res));
-        const data = await res.json();
-        authUserInfo.textContent = `当前用户: ${data.username || "-"}`;
-      } catch (err) {
-        authUserInfo.textContent = "当前用户: 不存在";
-        appendLog(`鉴权失败: ${err.message}`, "err");
-      }
-    };
+        <!-- Reference Images (Visual Prompt) -->
+        <div class="bg-surface rounded-xl border border-slate-200 shadow-sm p-4 flex flex-col gap-3">
+          <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2">
+            <i data-lucide="image" class="w-4 h-4 text-emerald-500"></i> Reference List
+          </h2>
+          <div class="relative group">
+            <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" accept="image/*"
+              @change="e => handleAssetUpload(e.target, 'reference')">
+            <div
+              class="border border-dashed border-slate-300 rounded-lg p-2.5 text-center group-hover:bg-slate-50 group-hover:border-emerald-400 transition-colors bg-slate-50/30">
+              <p class="text-[12px] text-slate-500 font-medium">Upload Target Image</p>
+            </div>
+          </div>
+          <div class="flex flex-col gap-1.5 max-h-[15vh] overflow-y-auto">
+            <div v-for="item in referenceAssets" :key="item.path"
+              class="group p-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2"
+              :class="selectedReference === item.path ? 'border-emerald-500 bg-emerald-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
+              @click="selectReference(item.path)">
+              <div class="overflow-hidden">
+                <div class="font-medium text-[11px] text-slate-700 truncate" :title="item.filename">{{ item.filename }}
+                </div>
+              </div>
+              <button @click.stop="deleteAsset(item.path)"
+                class="text-slate-300 hover:text-rose-500 p-1 opacity-0 group-hover:opacity-100 flex-shrink-0">
+                <i data-lucide="trash-2" class="w-3 h-3"></i>
+              </button>
+            </div>
+          </div>
+        </div>
 
-    const switchTab = (tab) => {
-      Object.entries(tabMap).forEach(([name, item]) => {
-        const isActive = name === tab;
-        item.btn.classList.toggle("active", isActive);
-        item.form.classList.toggle("active", isActive);
-      });
-    };
+        <!-- Template Patches (Crops) -->
+        <div
+          class="bg-surface rounded-xl border border-slate-200 shadow-sm p-4 flex flex-col gap-3 flex-1 min-h-[150px]">
+          <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2">
+            <i data-lucide="scissors" class="w-4 h-4 text-amber-500"></i> Patch Assets
+          </h2>
+          <div class="relative group">
+            <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" accept="image/*"
+              @change="e => handleAssetUpload(e.target, 'template')">
+            <div
+              class="border border-dashed border-slate-300 rounded-lg p-2.5 text-center group-hover:bg-slate-50 group-hover:border-amber-400 transition-colors bg-slate-50/30">
+              <p class="text-[12px] text-slate-500 font-medium">Upload Crop/Patch Image</p>
+            </div>
+          </div>
+          <div class="flex flex-col gap-1.5 overflow-y-auto flex-1">
+            <div v-for="item in templateAssets" :key="item.path"
+              class="group p-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2"
+              :class="selectedTemplate === item.path ? 'border-amber-500 bg-amber-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
+              @click="selectedTemplate = selectedTemplate === item.path ? '' : item.path">
+              <div class="overflow-hidden">
+                <div class="font-medium text-[11px] text-slate-700 truncate" :title="item.filename">{{ item.filename }}
+                </div>
+              </div>
+              <button @click.stop="deleteAsset(item.path)"
+                class="text-slate-300 hover:text-rose-500 p-1 opacity-0 group-hover:opacity-100 flex-shrink-0">
+                <i data-lucide="trash-2" class="w-3 h-3"></i>
+              </button>
+            </div>
+          </div>
+        </div>
 
-    tabVisual.addEventListener("click", () => switchTab("visual"));
-    tabTemplate.addEventListener("click", () => switchTab("template"));
-    tabText.addEventListener("click", () => switchTab("text"));
-    tabPoints.addEventListener("click", () => switchTab("points"));
+      </aside>
 
-    const updatePointsMode = () => {
-      const mode = pointsMode.value;
-      globalPointsWrap.style.display = mode === "global" ? "grid" : "none";
-      pointsFileWrap.style.display = mode === "file" ? "grid" : "none";
-      pointsDirWrap.style.display = mode === "dir" ? "grid" : "none";
-    };
-    pointsMode.addEventListener("change", updatePointsMode);
-    updatePointsMode();
-    refreshStorageBtn.addEventListener("click", async () => {
-      try {
-        ensureAuthUser();
-        await refreshStorageData();
-        appendLog("资产列表已刷新", "ok");
-      } catch (err) {
-        appendLog(`刷新失败: ${err.message}`, "err");
-      }
-    });
-    pickDatasetZipBtn.addEventListener("click", () => datasetZipInput.click());
-    datasetZipInput.addEventListener("change", () => {
-      const file = datasetZipInput.files && datasetZipInput.files[0];
-      stagedDatasetZipFile = file || null;
-      datasetDropHint.textContent = file ? `已选择: ${file.name}` : "拖拽 ZIP 到此区域，或点击“选择 ZIP”后再上传";
-    });
-    const setDatasetDropState = (active) => datasetDropZone.classList.toggle("dragover", active);
-    datasetDropZone.addEventListener("dragover", (event) => {
-      event.preventDefault();
-      setDatasetDropState(true);
-    });
-    datasetDropZone.addEventListener("dragleave", () => setDatasetDropState(false));
-    datasetDropZone.addEventListener("drop", (event) => {
-      event.preventDefault();
-      setDatasetDropState(false);
-      const files = event.dataTransfer && event.dataTransfer.files;
-      const file = files && files[0];
-      if (!file) return;
-      if (!file.name.toLowerCase().endsWith(".zip")) {
-        appendLog("仅支持 ZIP 文件上传", "warn");
-        return;
-      }
-      stagedDatasetZipFile = file;
-      datasetDropHint.textContent = `已拖拽: ${file.name}`;
-    });
+      <!-- Center: Main Editor -->
+      <section
+        class="col-span-12 xl:col-span-6 lg:col-span-8 flex flex-col h-full rounded-xl shadow-sm border border-slate-200 bg-surface overflow-hidden">
 
-    const renderJob = (job) => {
-      jobIdEl.textContent = job.job_id || "-";
-      jobStatusEl.textContent = job.status || "-";
-      jobProcessedEl.textContent = `${job.processed_images || 0}/${job.total_images || 0}`;
-      jobFailedEl.textContent = `${job.failed_images || 0}`;
-      jobMessageEl.textContent = `${job.message || ""}${job.current_image ? " | 当前: " + job.current_image : ""}`;
-      progressBar.style.width = `${Math.max(0, Math.min(100, job.progress || 0))}%`;
-    };
+        <!-- Mode Tabs -->
+        <div class="flex border-b border-slate-200 bg-slate-50/50 pt-2 px-2 overflow-x-auto shrink-0">
+          <button v-for="t in tabs" :key="t.id" @click="activeTab = t.id"
+            class="px-5 py-3 text-[13px] font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap"
+            :class="activeTab === t.id ? 'border-primary-500 text-primary-600 bg-white rounded-t-lg' : 'border-transparent text-slate-500 hover:text-slate-700 hover:bg-slate-100/50 rounded-t-lg'">
+            {{ t.label }}
+          </button>
+        </div>
 
-    const stopPolling = () => {
-      if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-      }
-    };
+        <!-- Details config -->
+        <div class="p-4 border-b border-slate-100 bg-white shrink-0">
+          <details class="group">
+            <summary
+              class="flex items-center gap-2 cursor-pointer list-none text-[12px] font-mono text-slate-500 hover:text-slate-800 transition-colors select-none w-fit">
+              <i data-lucide="chevron-right" class="w-3.5 h-3.5 transition-transform group-open:rotate-90"></i>
+              Advanced Settings
+            </summary>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4 text-[12px]">
+              <label class="flex flex-col gap-1">
+                <span class="text-slate-500 font-medium">Confidence</span>
+                <input type="number" v-model.number="config.conf" step="0.01" min="0" max="1"
+                  class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-slate-500 font-medium">Label</span>
+                <input type="text" v-model="config.prompt_label"
+                  class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
+              </label>
+              <template v-if="activeTab === 'template'">
+                <label class="flex flex-col gap-1">
+                  <span class="text-slate-500 font-medium">Paste X Offset</span>
+                  <input type="number" v-model.number="config.paste_x"
+                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
+                </label>
+                <label class="flex flex-col gap-1">
+                  <span class="text-slate-500 font-medium">Paste Y Offset</span>
+                  <input type="number" v-model.number="config.paste_y"
+                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
+                </label>
+                <label class="flex flex-col gap-1 md:col-span-2">
+                  <span class="text-slate-500 font-medium">Paste Filter IoU</span>
+                  <input type="number" v-model.number="config.paste_filter_iou" step="0.01" min="0" max="1"
+                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
+                </label>
+                <label class="flex items-center gap-2 md:col-span-2">
+                  <input type="checkbox" v-model="config.save_visualization"
+                    class="w-3.5 h-3.5 text-primary-600 rounded">
+                  <span class="text-slate-600 font-medium">保存贴图中间结果（预览图）</span>
+                </label>
+                <label class="flex items-center gap-2 md:col-span-2">
+                  <input type="checkbox" v-model="config.save_result_visualization"
+                    class="w-3.5 h-3.5 text-primary-600 rounded">
+                  <span class="text-slate-600 font-medium">保存预测结果图像</span>
+                </label>
+                <label class="flex items-center gap-2 md:col-span-2">
+                  <input type="checkbox" v-model="config.exclude_paste_instance"
+                    class="w-3.5 h-3.5 text-primary-600 rounded">
+                  <span class="text-slate-600 font-medium">自动过滤贴图本体实例</span>
+                </label>
+              </template>
+              <label class="flex items-center gap-2 md:col-span-2 pt-5">
+                <input type="checkbox" v-model="config.recursive" class="w-3.5 h-3.5 text-primary-600 rounded">
+                <span class="text-slate-600 font-medium">Recursive Subdirs</span>
+              </label>
+            </div>
+          </details>
+        </div>
 
-    const startPolling = (jobId, reason = "") => {
-      selectedJobId = jobId;
-      stopPolling();
-      if (reason) appendLog(reason, "warn");
-      const pollOnce = async () => {
-        try {
-          const res = await fetch(`/api/jobs/${jobId}`, { headers: buildAuthHeaders() });
-          if (!res.ok) throw new Error(await parseErrorDetail(res));
-          const job = await res.json();
-          renderJob(job);
-          if (selectedJobId === jobId) await renderJobPreview(job);
-          if (job.status === "completed") {
-            appendLog("任务完成", "ok");
-            stopPolling();
-            refreshJobs();
-          } else if (job.status === "failed") {
-            appendLog(`任务失败: ${job.error || "unknown error"}`, "err");
-            stopPolling();
-            refreshJobs();
-          }
-        } catch (err) {
-          appendLog(`轮询失败: ${err.message}`, "err");
-          stopPolling();
-        }
-      };
-      pollOnce();
-      pollTimer = setInterval(pollOnce, 1000);
-    };
+        <!-- Visual / Template Mode -->
+        <div v-show="activeTab === 'template' || activeTab === 'visual'"
+          class="flex-1 bg-slate-100 flex flex-col relative overflow-hidden p-4">
+          <div
+            class="bg-white rounded-lg shadow-inner w-full h-full flex items-center justify-center border border-slate-200 overflow-hidden relative"
+            ref="canvasWrapper">
+            <canvas ref="mainCanvas" class="max-w-full max-h-full cursor-crosshair object-contain touch-none"
+              @pointerdown="onCanvasDown" @pointermove="onCanvasMove" @pointerup="onCanvasUp"
+              @pointerleave="onCanvasUp">
+            </canvas>
 
-    const openJobSocket = (jobId) => {
-      selectedJobId = jobId;
-      stopPolling();
-      if (ws) ws.close();
-      const username = getAuthUser();
-      if (!username) {
-        appendLog("缺少用户名，无法建立任务流连接", "err");
-        return;
-      }
-      const protocol = location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(`${protocol}://${location.host}/ws/jobs/${jobId}?user=${encodeURIComponent(username)}`);
-      let opened = false;
-      let terminal = false;
-      ws.onopen = () => {
-        opened = true;
-        appendLog(`已连接任务流: ${jobId}`, "ok");
-      };
-      ws.onmessage = (event) => {
-        const data = JSON.parse(event.data);
-        if (data.error) {
-          appendLog(data.error, "err");
-          return;
-        }
-        renderJob(data);
-        if (selectedJobId === jobId) renderJobPreview(data);
-        if (data.status === "running") appendLog(data.message || "任务运行中");
-        if (data.status === "completed") {
-          terminal = true;
-          appendLog("任务完成", "ok");
-          refreshJobs();
-        }
-        if (data.status === "failed") {
-          terminal = true;
-          appendLog(`任务失败: ${data.error || "unknown error"}`, "err");
-          refreshJobs();
-        }
-      };
-      ws.onerror = () => {
-        appendLog("WebSocket 连接异常", "err");
-        if (!opened) startPolling(jobId, "WebSocket 不可用，自动切换轮询");
-      };
-      ws.onclose = () => {
-        appendLog("任务流连接关闭");
-        if (!opened) return;
-        if (terminal) return;
-        startPolling(jobId, "WebSocket 已断开，切换轮询继续跟踪");
-      };
-    };
+            <!-- Empty State Overlay -->
+            <div v-if="!canvasImageLoaded"
+              class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-slate-400 font-mono text-sm bg-slate-50/50">
+              <i data-lucide="image" class="w-10 h-10 opacity-30 mb-3 text-primary-500"></i>
+              <p v-if="activeTab === 'visual'">Upload an image below to draw target boxes</p>
+              <p v-else>Select a Reference Asset from the left panel to draw bounding boxes.</p>
+            </div>
+          </div>
 
-    const submitJson = async (url, payload) => {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) throw new Error(await parseErrorDetail(res));
-      const data = await res.json();
-      return data;
-    };
+          <!-- Box Indicator -->
+          <div v-show="canvasImageLoaded"
+            class="absolute bottom-6 left-1/2 -translate-x-1/2 bg-white/95 backdrop-blur shadow-md border border-slate-200 rounded-full px-4 py-2 flex items-center gap-4">
+            <div class="flex items-center gap-2 text-xs font-mono text-slate-500">
+              <i data-lucide="crop" class="w-3.5 h-3.5"></i>
+              <span class="bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded min-w-[65px] text-center font-semibold">{{
+                currentBoxStr.min }}</span>
+              <span class="text-slate-300">to</span>
+              <span class="bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded min-w-[65px] text-center font-semibold">{{
+                currentBoxStr.max }}</span>
+            </div>
+            <div class="w-px h-4 bg-slate-200"></div>
+            <button @click="clearBox"
+              class="text-xs font-medium text-slate-500 hover:text-rose-500 transition-colors flex items-center gap-1 cursor-pointer">
+              <i data-lucide="x" class="w-3.5 h-3.5"></i> Reset
+            </button>
+          </div>
+        </div>
 
-    const fetchPreviewImageBlob = async (path, baseDir) => {
-      const paths = ["/api/files/image", "/api/files/image/"];
-      let lastError = "加载失败";
-      const baseCandidates = baseDir ? [baseDir, ""] : [""];
-      for (const apiPath of paths) {
-        for (const candidateBase of baseCandidates) {
-          const url = new URL(apiPath, location.origin);
-          url.searchParams.set("path", path);
-          if (candidateBase) url.searchParams.set("base_dir", candidateBase);
-          const res = await fetch(url.toString(), { headers: buildAuthHeaders() });
-          if (res.ok) return await res.blob();
-          const txt = await res.text();
-          lastError = txt || `HTTP ${res.status}`;
-          if (res.status !== 404) break;
-        }
-      }
-      throw new Error(lastError);
-    };
+        <!-- Text / Points View -->
+        <div v-show="activeTab === 'text'" class="p-6 flex-1 bg-slate-50">
+          <label class="block text-[13px] font-semibold text-slate-700 mb-2">Text Prompts (Comma Separated)</label>
+          <textarea v-model="config.prompt"
+            class="w-full h-40 border border-slate-200 rounded-xl p-4 text-[13px] outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100 font-mono resize-y shadow-sm bg-white"
+            placeholder="person, helmet, car"></textarea>
+        </div>
 
-    const uploadImageAsset = async (file, category) => {
-      if (!file) throw new Error("请选择图像文件");
-      const form = new FormData();
-      form.set("image", file, file.name || "upload.png");
-      form.set("category", category || "generic");
-      const res = await fetch("/api/files/upload_image", {
-        method: "POST",
-        headers: buildAuthHeaders(),
-        body: form,
-      });
-      if (!res.ok) throw new Error(await parseErrorDetail(res));
-      return await res.json();
-    };
+        <!-- Bottom Action Bar -->
+        <div
+          class="p-4 border-t border-slate-200 bg-white flex items-center justify-between shrink-0 shadow-[0_-1px_3px_0_rgba(0,0,0,0.02)]">
 
-    const setPreviewImage = (imgEl, emptyEl, blob, emptyText) => {
-      if (!blob) {
-        imgEl.removeAttribute("src");
-        imgEl.style.display = "none";
-        emptyEl.textContent = emptyText;
-        return;
-      }
-      const objectUrl = URL.createObjectURL(blob);
-      imgEl.onload = () => URL.revokeObjectURL(objectUrl);
-      imgEl.src = objectUrl;
-      imgEl.style.display = "block";
-      emptyEl.textContent = "";
-    };
+          <div class="text-[12px] flex items-center gap-3">
+            <div v-if="activeTab === 'visual'" class="relative">
+              <input type="file" ref="singleImageUpload" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                accept="image/*" @change="e => loadSingleVisualImage(e.target)">
+              <button
+                class="bg-indigo-50 text-primary-600 px-4 py-2 rounded-lg font-medium border border-indigo-100 hover:bg-indigo-100 transition-colors flex items-center gap-2">
+                <i data-lucide="upload" class="w-3.5 h-3.5"></i> Upload Source Image
+              </button>
+            </div>
+            <template v-else>
+              <span v-if="selectedDatasets.length"
+                class="text-slate-600 font-medium bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200">
+                <span class="text-primary-600 font-bold mr-1">{{ selectedDatasets.length }}</span> Dataset(s) Target
+              </span>
+              <span v-else
+                class="text-rose-500 flex items-center gap-1.5 font-medium bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-100">
+                <i data-lucide="alert-circle" class="w-3.5 h-3.5"></i> Target Required
+              </span>
+            </template>
+          </div>
 
-    const loadTemplateReferenceIntoCanvas = async (path) => {
-      const baseDir = selectedImageDir || "";
-      const blob = await fetchPreviewImageBlob(path, baseDir);
-      const objectUrl = URL.createObjectURL(blob);
-      const img = new Image();
-      await new Promise((resolve, reject) => {
-        img.onload = resolve;
-        img.onerror = reject;
-        img.src = objectUrl;
-      });
-      fitCanvasToImage(templateCanvas, img);
-      templateState.image = img;
-      templateState.box = null;
-      templateState.scaleX = img.naturalWidth / templateCanvas.width;
-      templateState.scaleY = img.naturalHeight / templateCanvas.height;
-      redrawTemplateCanvas();
-      setPreviewImage(referencePreviewImg, referencePreviewEmpty, blob, "尚未使用示例图");
-      URL.revokeObjectURL(objectUrl);
-    };
-    const clearTemplateReferenceCanvas = () => {
-      templateState.image = null;
-      templateState.box = null;
-      redrawTemplateCanvas();
-      setPreviewImage(referencePreviewImg, referencePreviewEmpty, null, "尚未使用示例图");
-    };
-    const applyReferenceSelection = async (path, silent = false) => {
-      if (!path) {
-        clearTemplateReferenceCanvas();
-        return;
-      }
-      try {
-        await loadTemplateReferenceIntoCanvas(path);
-        if (!silent) appendLog("示例图已自动加载", "ok");
-      } catch (err) {
-        clearTemplateReferenceCanvas();
-        if (!silent) appendLog(`示例图自动加载失败: ${err.message}`, "err");
-      }
-    };
-    const setSelectedReferenceAsset = async (path, persist = true, silent = false) => {
-      const candidate = (path || "").toString().trim();
-      const exists = referenceAssetItems.some((x) => (x.path || "").toString().trim() === candidate);
-      selectedReferenceAssetPath = exists ? candidate : "";
-      templateReferencePath.value = selectedReferenceAssetPath;
-      if (persist) {
-        if (selectedReferenceAssetPath) localStorage.setItem(REFERENCE_ASSET_STORAGE_KEY, selectedReferenceAssetPath);
-        else localStorage.removeItem(REFERENCE_ASSET_STORAGE_KEY);
-      }
-      await applyReferenceSelection(selectedReferenceAssetPath, silent);
-    };
-    const setSelectedTemplateAsset = (path, persist = true, silent = false) => {
-      const candidate = (path || "").toString().trim();
-      const exists = templateAssetItems.some((x) => (x.path || "").toString().trim() === candidate);
-      selectedTemplateAssetPath = exists ? candidate : "";
-      templateImagePath.value = selectedTemplateAssetPath;
-      if (persist) {
-        if (selectedTemplateAssetPath) localStorage.setItem(TEMPLATE_ASSET_STORAGE_KEY, selectedTemplateAssetPath);
-        else localStorage.removeItem(TEMPLATE_ASSET_STORAGE_KEY);
-      }
-      templateImagePath.dispatchEvent(new Event("change"));
-      if (!silent && !selectedTemplateAssetPath) {
-        setPreviewImage(templatePreviewImg, templatePreviewEmpty, null, "尚未使用扣图");
-      }
-    };
+          <button @click="submitTask" :disabled="!canSubmit"
+            class="bg-cta-500 hover:bg-cta-600 disabled:bg-slate-200 disabled:text-slate-400 disabled:border-slate-300 text-white px-6 py-2 rounded-lg font-semibold text-[13px] shadow-sm transition-all flex items-center gap-2 cursor-pointer border border-transparent">
+            <i data-lucide="play" class="w-4 h-4"></i> Run {{ activeTabLabel }}
+          </button>
+        </div>
+      </section>
 
-    const uploadAndApplyTemplateAsset = async (file, kind) => {
-      const info = await uploadImageAsset(file, kind === "reference" ? "template_reference" : "template_patch");
-      await refreshStorageData();
-      if (kind === "reference") {
-        await setSelectedReferenceAsset(info.path || "", true, true);
-        referenceDropHint.textContent = `已上传: ${info.filename}`;
-        renderReferenceAssetList();
-        updateAssetInfo();
-        appendLog("示例图上传并加载成功", "ok");
-      } else {
-        setSelectedTemplateAsset(info.path || "", true, true);
-        templateDropHint.textContent = `已上传: ${info.filename}`;
-        renderTemplateAssetList();
-        updateAssetInfo();
-        appendLog("扣图上传成功", "ok");
-      }
-    };
+      <!-- Right Sidebar: Live Dashboard & Logs -->
+      <aside
+        class="col-span-12 xl:col-span-3 lg:col-span-12 flex flex-col gap-4 h-full border border-transparent overflow-hidden">
 
-    const bindDropUpload = (zone, input, kind) => {
-      const onDragState = (active) => zone.classList.toggle("dragover", active);
-      zone.addEventListener("dragover", (e) => {
-        e.preventDefault();
-        onDragState(true);
-      });
-      zone.addEventListener("dragleave", () => onDragState(false));
-      zone.addEventListener("drop", async (e) => {
-        e.preventDefault();
-        onDragState(false);
-        try {
-          ensureAuthUser();
-          const files = e.dataTransfer && e.dataTransfer.files;
-          const file = files && files[0];
-          if (!file) throw new Error("未检测到文件");
-          await uploadAndApplyTemplateAsset(file, kind);
-        } catch (err) {
-          appendLog(`上传失败: ${err.message}`, "err");
-        }
-      });
-      input.addEventListener("change", async () => {
-        try {
-          ensureAuthUser();
-          const file = input.files && input.files[0];
-          if (!file) return;
-          await uploadAndApplyTemplateAsset(file, kind);
-        } catch (err) {
-          appendLog(`上传失败: ${err.message}`, "err");
-        } finally {
-          input.value = "";
-        }
-      });
-    };
-    pickReferenceUploadBtn.addEventListener("click", () => referenceUploadInput.click());
-    pickTemplateUploadBtn.addEventListener("click", () => templateUploadInput.click());
-    bindDropUpload(referenceDropZone, referenceUploadInput, "reference");
-    bindDropUpload(templateDropZone, templateUploadInput, "template");
+        <!-- Live Status Module -->
+        <div
+          class="bg-primary-950 text-white rounded-xl shadow-md p-4 flex flex-col gap-3 relative overflow-hidden shrink-0 border border-primary-900">
+          <!-- Subtle background glow -->
+          <div class="absolute -right-10 -top-10 w-32 h-32 bg-primary-500/20 blur-2xl rounded-full pointer-events-none">
+          </div>
 
-    const normalizeBox = (x1, y1, x2, y2) => ({
-      x1: Math.min(x1, x2),
-      y1: Math.min(y1, y2),
-      x2: Math.max(x1, x2),
-      y2: Math.max(y1, y2),
-    });
+          <h2 class="font-mono font-medium text-[12px] text-primary-300 flex items-center gap-2 z-10">
+            <i data-lucide="activity" class="w-3.5 h-3.5"></i> System Monitor
+          </h2>
 
-    const fitCanvasToImage = (canvas, img) => {
-      const wrap = canvas.parentElement;
-      const wrapWidth = (wrap && wrap.clientWidth) || 1000;
-      const wrapHeight = (wrap && wrap.clientHeight) || 620;
-      const maxWidth = Math.max(420, wrapWidth - 6);
-      const maxHeight = Math.max(320, wrapHeight - 6);
-      const ratio = Math.min(maxWidth / img.naturalWidth, maxHeight / img.naturalHeight, 1);
-      canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio));
-      canvas.height = Math.max(1, Math.round(img.naturalHeight * ratio));
-      return ratio;
-    };
+          <div v-if="activeJob" class="flex flex-col gap-2 z-10">
+            <div class="flex justify-between items-end">
+              <div class="font-mono text-[10px] text-primary-400 truncate w-32 tracking-wider"
+                :title="activeJob.job_id">{{ activeJob.job_id }}</div>
+              <div
+                class="text-[9px] font-bold tracking-widest uppercase px-2 py-0.5 rounded bg-black/30 border border-white/10"
+                :class="{'text-cta-400 border-cta-400/30': activeJob.status==='completed', 'text-amber-400 border-amber-400/30': activeJob.status==='running', 'text-slate-400': activeJob.status==='idle', 'text-rose-400 border-rose-400/30': activeJob.status==='failed'}">
+                {{ activeJob.status }}
+              </div>
+            </div>
+            <div class="text-3xl font-light tracking-tight mt-1 flex items-baseline gap-1">
+              <span>{{ activeJob.processed_images || 0 }}</span>
+              <span class="text-primary-400 text-sm font-normal tracking-normal">/ {{ activeJob.total_images || 0
+                }}</span>
+            </div>
+            <div class="bg-black/40 h-1.5 rounded-full overflow-hidden mt-2 border border-white/5">
+              <div class="h-full transition-all duration-300"
+                :class="activeJob.status === 'failed' ? 'bg-rose-500' : 'bg-primary-500 shadow-[0_0_10px_rgba(99,102,241,0.8)]'"
+                :style="{ width: Math.max(0, Math.min(100, activeJob.progress || 0)) + '%' }"></div>
+            </div>
+            <p class="text-[10px] text-primary-300/80 mt-1 font-mono truncate">{{ activeJob.message || 'Waiting for stream...' }}</p>
+          </div>
+          <div v-else class="text-[11px] text-primary-400/50 font-mono italic py-6 z-10">No active processes</div>
+        </div>
 
-    const drawPlaceholder = (ctx, canvas, text) => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "#f1f6ef";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "#607065";
-      ctx.font = "14px 'IBM Plex Mono', monospace";
-      ctx.fillText(text, 16, 28);
-    };
+        <!-- Job History & Results Module -->
+        <div class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col flex-1 overflow-hidden">
+          <div class="border-b border-slate-100 p-3 flex justify-between items-center bg-slate-50/50">
+            <h2 class="font-mono font-medium text-[12px] text-slate-600 flex items-center gap-1.5">
+              <i data-lucide="history" class="w-3.5 h-3.5"></i> Job History
+            </h2>
+            <button @click="downloadResult" :disabled="!activeJob || activeJob.status !== 'completed' || isDownloading"
+              class="text-[10px] bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-700 px-2 py-1 rounded font-semibold transition-colors cursor-pointer flex items-center gap-1 uppercase tracking-wider">
+              <i data-lucide="download" class="w-3 h-3"></i> {{ isDownloading ? 'Zip...' : 'DL ZIP' }}
+            </button>
+          </div>
 
-    const getCanvasPointer = (canvas, event) => {
-      const rect = canvas.getBoundingClientRect();
-      const px = (event.clientX - rect.left) * (canvas.width / Math.max(1, rect.width));
-      const py = (event.clientY - rect.top) * (canvas.height / Math.max(1, rect.height));
-      const x = Math.max(0, Math.min(canvas.width, px));
-      const y = Math.max(0, Math.min(canvas.height, py));
-      return { x, y };
-    };
+          <div class="overflow-y-auto flex-1 p-2 flex flex-col gap-1.5" id="jobsContainer">
+            <div v-if="!jobs.length" class="text-[11px] font-mono text-slate-400 text-center p-4">Empty</div>
+            <div v-for="job in jobs" :key="job.job_id"
+              class="p-2.5 rounded-lg border text-[11px] transition-colors relative"
+              :class="(activeJob && activeJob.job_id === job.job_id) ? 'border-primary-500 bg-primary-50/40 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'">
 
-    const updateBoxText = (state, minEl, maxEl) => {
-      if (!state.box) {
-        minEl.value = "-";
-        maxEl.value = "-";
-        return;
-      }
-      const x1 = Math.round(state.box.x1 * state.scaleX);
-      const y1 = Math.round(state.box.y1 * state.scaleY);
-      const x2 = Math.round(state.box.x2 * state.scaleX);
-      const y2 = Math.round(state.box.y2 * state.scaleY);
-      minEl.value = `${x1}, ${y1}`;
-      maxEl.value = `${x2}, ${y2}`;
-    };
+              <!-- Header -->
+              <div class="cursor-pointer font-mono" @click="toggleJob(job)">
+                <div class="flex justify-between items-center mb-1 text-slate-800">
+                  <div class="flex items-center gap-1.5">
+                    <i data-lucide="chevron-right" class="w-3.5 h-3.5 transition-transform text-slate-400"
+                      :class="{'rotate-90': activeJob && activeJob.job_id === job.job_id}"></i>
+                    <span class="font-semibold">{{ job.job_id.slice(0, 8) }}</span>
+                  </div>
+                  <span class="font-medium"
+                    :class="{'text-cta-600': job.status==='completed', 'text-amber-600': job.status==='running', 'text-rose-600': job.status==='failed'}">{{
+                    job.status }}</span>
+                </div>
+                <div class="text-[9.5px] text-slate-500 truncate pl-5">{{ job.job_type }} | {{
+                  formatTimeShort(job.created_at) }}</div>
+              </div>
 
-    const drawVisualPredictions = () => {
-      if (!visualState.predictions || !visualState.predictions.length) return;
-      visualState.predictions.forEach((ann, idx) => {
-        const hue = (idx * 53) % 360;
-        const stroke = `hsla(${hue}, 82%, 38%, 0.95)`;
-        const fill = `hsla(${hue}, 80%, 50%, 0.20)`;
-        const polygon = Array.isArray(ann.segmentation) ? ann.segmentation : [];
-        if (polygon.length >= 3) {
-          visualCtx.beginPath();
-          polygon.forEach((pt, i) => {
-            const x = Number(pt[0]) / visualState.scaleX;
-            const y = Number(pt[1]) / visualState.scaleY;
-            if (i === 0) visualCtx.moveTo(x, y);
-            else visualCtx.lineTo(x, y);
-          });
-          visualCtx.closePath();
-          visualCtx.fillStyle = fill;
-          visualCtx.strokeStyle = stroke;
-          visualCtx.lineWidth = 1.6;
-          visualCtx.fill();
-          visualCtx.stroke();
-        }
-      });
-    };
+              <!-- Expandable Results -->
+              <div v-if="activeJob && activeJob.job_id === job.job_id"
+                class="mt-2 border-t border-primary-100/60 pt-2 pl-4 flex flex-col gap-2 relative">
+                <div class="flex gap-2 relative z-10 w-full mb-1">
+                  <button @click.stop="resultViewTab = 'pasted'"
+                    :class="resultViewTab === 'pasted' ? 'bg-primary-500 text-white border-primary-500' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'"
+                    class="flex-1 py-1 rounded text-[10px] font-sans font-medium transition-colors border">中间贴图</button>
+                  <button @click.stop="resultViewTab = 'prediction'"
+                    :class="resultViewTab === 'prediction' ? 'bg-primary-500 text-white border-primary-500' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'"
+                    class="flex-1 py-1 rounded text-[10px] font-sans font-medium transition-colors border">预测结果</button>
+                </div>
+                <div class="flex gap-2 justify-end mb-1">
+                  <button @click.stop="downloadJobResult(job)" :disabled="job.status !== 'completed' || isDownloading"
+                    class="text-[10px] bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-700 px-2 py-1 rounded font-semibold transition-colors cursor-pointer">
+                    下载 ZIP
+                  </button>
+                  <button @click.stop="deleteJob(job)" :disabled="job.status === 'running' || deletingJobId === job.job_id"
+                    class="text-[10px] bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-600 px-2 py-1 rounded font-semibold transition-colors cursor-pointer">
+                    {{ deletingJobId === job.job_id ? '删除中...' : '删除记录' }}
+                  </button>
+                </div>
+                <div v-if="activeJob.results && activeJob.results.length"
+                  class="flex flex-col gap-2 max-h-64 overflow-y-auto pr-1">
+                  <div v-for="(res, idx) in activeJob.results" :key="idx"
+                    class="border border-slate-200/80 rounded p-1.5 bg-white shadow-sm hover:border-primary-200 transition-colors">
+                    <div
+                      class="truncate text-[9.5px] text-slate-500 mb-1.5 font-mono flex justify-between items-center">
+                      <span class="truncate pr-2 text-slate-700">{{ res.image_name }}</span>
+                      <span v-if="res.num_instances !== undefined"
+                        class="bg-indigo-50 text-primary-600 px-1.5 py-0.5 rounded mr-1">Inst: {{ res.num_instances
+                        }}</span>
+                    </div>
+                    <lazy-image v-if="resultViewTab === 'pasted'" :path="res.pasted_preview_path"
+                      :base-dir="activeJob.output_dir"></lazy-image>
+                    <lazy-image v-if="resultViewTab === 'prediction'" :path="res.prediction_preview_path"
+                      :base-dir="activeJob.output_dir"></lazy-image>
+                  </div>
+                </div>
+                <div v-else-if="job.status === 'running'"
+                  class="text-[10px] text-center text-slate-400 py-3 font-sans flex items-center justify-center gap-1.5">
+                  <svg class="w-3.5 h-3.5 animate-spin text-slate-400" xmlns="http://www.w3.org/2000/svg" fill="none"
+                    viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor"
+                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
+                    </path>
+                  </svg> 处理中...
+                </div>
+                <div v-else class="text-[10px] text-center text-slate-400 py-3 font-sans">暂无结果</div>
+              </div>
+            </div>
+          </div>
 
-    const redrawVisualCanvas = () => {
-      if (!visualState.image) {
-        drawPlaceholder(visualCtx, visualCanvas, "请先上传图像，再在画布中拖拽框选一个示例目标");
-        return;
-      }
-      visualCtx.clearRect(0, 0, visualCanvas.width, visualCanvas.height);
-      visualCtx.drawImage(visualState.image, 0, 0, visualCanvas.width, visualCanvas.height);
-      drawVisualPredictions();
-      if (visualState.box) {
-        const b = visualState.box;
-        visualCtx.strokeStyle = "#d2552b";
-        visualCtx.lineWidth = 2;
-        visualCtx.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1);
-      }
-      updateBoxText(visualState, bboxMin, bboxMax);
-    };
+          <!-- Console log output -->
+          <div
+            class="h-32 bg-[#0d1117] text-slate-300 p-2 overflow-y-auto font-mono text-[10px] border-t border-slate-800 shrink-0"
+            ref="consoleBox">
+            <div v-for="(log, i) in autoLogs" :key="i" class="mb-1 opacity-90 leading-tight">
+              <span class="text-slate-500 mr-2">[{{ log.time }}]</span>
+              <span
+                :class="{'text-emerald-400': log.type==='ok', 'text-rose-400': log.type==='err', 'text-amber-400': log.type==='warn'}">{{
+                log.msg }}</span>
+            </div>
+          </div>
+        </div>
 
-    const redrawTemplateCanvas = () => {
-      if (!templateState.image) {
-        drawPlaceholder(templateCtx, templateCanvas, "选择或上传示例图后框选目标；若使用已有扣图可跳过此步骤");
-        return;
-      }
-      templateCtx.clearRect(0, 0, templateCanvas.width, templateCanvas.height);
-      templateCtx.drawImage(templateState.image, 0, 0, templateCanvas.width, templateCanvas.height);
-      if (templateState.box) {
-        const b = templateState.box;
-        templateCtx.strokeStyle = "#d2552b";
-        templateCtx.lineWidth = 2;
-        templateCtx.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1);
-      }
-      updateBoxText(templateState, templateBboxMin, templateBboxMax);
-    };
+      </aside>
 
-    const bindCanvasBoxEvents = (canvas, state, redraw) => {
-      canvas.addEventListener("pointerdown", (event) => {
-        if (!state.image) return;
-        const p = getCanvasPointer(canvas, event);
-        state.drawing = true;
-        state.startX = p.x;
-        state.startY = p.y;
-        state.box = normalizeBox(p.x, p.y, p.x, p.y);
-        canvas.setPointerCapture(event.pointerId);
-        redraw();
-      });
-      canvas.addEventListener("pointermove", (event) => {
-        if (!state.drawing) return;
-        const p = getCanvasPointer(canvas, event);
-        state.box = normalizeBox(state.startX, state.startY, p.x, p.y);
-        redraw();
-      });
-      canvas.addEventListener("pointerup", (event) => {
-        if (!state.drawing) return;
-        state.drawing = false;
-        const p = getCanvasPointer(canvas, event);
-        state.box = normalizeBox(state.startX, state.startY, p.x, p.y);
-        redraw();
-      });
-    };
+    </main>
+  </div>
 
-    bindCanvasBoxEvents(visualCanvas, visualState, redrawVisualCanvas);
-    bindCanvasBoxEvents(templateCanvas, templateState, redrawTemplateCanvas);
-
-    visualImageInput.addEventListener("change", () => {
-      const file = visualImageInput.files && visualImageInput.files[0];
-      if (!file) return;
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        const ratio = fitCanvasToImage(visualCanvas, img);
-        visualState.image = img;
-        visualState.box = null;
-        visualState.predictions = [];
-        visualState.scaleX = img.naturalWidth / visualCanvas.width;
-        visualState.scaleY = img.naturalHeight / visualCanvas.height;
-        visualResult.textContent = "";
-        redrawVisualCanvas();
-        URL.revokeObjectURL(url);
-      };
-      img.onerror = () => {
-        appendLog("图像加载失败", "err");
-        URL.revokeObjectURL(url);
-      };
-      img.src = url;
-    });
-
-    templateImagePath.addEventListener("change", async () => {
-      try {
-        const path = (templateImagePath.value || "").toString().trim();
-        if (!path) {
-          setPreviewImage(templatePreviewImg, templatePreviewEmpty, null, "尚未使用扣图");
-          return;
-        }
-        const baseDir = selectedImageDir || "";
-        const blob = await fetchPreviewImageBlob(path, baseDir);
-        setPreviewImage(templatePreviewImg, templatePreviewEmpty, blob, "尚未使用扣图");
-      } catch (_) {
-        setPreviewImage(templatePreviewImg, templatePreviewEmpty, null, "扣图路径未找到");
-      }
-    });
-
-    clearBoxBtn.addEventListener("click", () => {
-      visualState.box = null;
-      visualState.predictions = [];
-      visualResult.textContent = "";
-      redrawVisualCanvas();
-    });
-
-    clearTemplateBoxBtn.addEventListener("click", () => {
-      templateState.box = null;
-      redrawTemplateCanvas();
-    });
-
-    visualForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        const file = visualImageInput.files && visualImageInput.files[0];
-        if (!file) throw new Error("请先上传图像");
-        if (!visualState.box) throw new Error("请先在画布上框选示例目标");
-        const x1 = Math.round(visualState.box.x1 * visualState.scaleX);
-        const y1 = Math.round(visualState.box.y1 * visualState.scaleY);
-        const x2 = Math.round(visualState.box.x2 * visualState.scaleX);
-        const y2 = Math.round(visualState.box.y2 * visualState.scaleY);
-        if ((x2 - x1) < 2 || (y2 - y1) < 2) throw new Error("示例框太小，请重画");
-
-        const form = new FormData(visualForm);
-        form.set("image", file);
-        form.set("x1", String(x1));
-        form.set("y1", String(y1));
-        form.set("x2", String(x2));
-        form.set("y2", String(y2));
-        form.set("half", form.get("half") === "on" ? "true" : "false");
-
-        appendLog("提交单图示例框任务...");
-        const res = await fetch("/api/oneshot/visual", { method: "POST", headers: buildAuthHeaders(), body: form });
-        if (!res.ok) throw new Error(await parseErrorDetail(res));
-        const data = await res.json();
-        visualState.predictions = Array.isArray(data.annotations) ? data.annotations : [];
-        redrawVisualCanvas();
-        visualResult.textContent = `完成：共分割 ${data.num_instances} 个目标，JSON: ${data.json_path}`;
-        appendLog(`单图完成，找到 ${data.num_instances} 个目标`, "ok");
-      } catch (err) {
-        appendLog(`提交失败: ${err.message}`, "err");
-        visualResult.textContent = `失败：${err.message}`;
-      }
-    });
-
-    templateForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        const form = new FormData(templateForm);
-        const imageDirs = ensureSelectedImageDirs();
-        const templateImagePathVal = (form.get("template_image") || "").toString().trim();
-        const payloadBase = {
-          paste_x: Number(form.get("paste_x") || 8),
-          paste_y: Number(form.get("paste_y") || 8),
-          conf: Number(form.get("conf") || 0.25),
-          recursive: form.get("recursive") === "on",
-          save_visualization: form.get("save_visualization") === "on",
-          save_result_visualization: form.get("save_result_visualization") === "on",
-          prompt_label: (form.get("prompt_label") || "object").toString().trim() || "object",
-          exclude_paste_instance: form.get("exclude_paste_instance") === "on",
-          paste_filter_iou: Number(form.get("paste_filter_iou") || 0.6),
-        };
-
-        if (templateImagePathVal) {
-          payloadBase.template_image = templateImagePathVal;
-        } else {
-          if (!templateState.image) throw new Error("请先选择/上传示例图，或选择已有扣图");
-          if (!templateState.box) throw new Error("请先在画布框选示例目标，或填写已有扣图路径");
-          const x1 = Math.round(templateState.box.x1 * templateState.scaleX);
-          const y1 = Math.round(templateState.box.y1 * templateState.scaleY);
-          const x2 = Math.round(templateState.box.x2 * templateState.scaleX);
-          const y2 = Math.round(templateState.box.y2 * templateState.scaleY);
-          if ((x2 - x1) < 2 || (y2 - y1) < 2) throw new Error("示例框太小，请重画");
-          payloadBase.reference_image = (form.get("reference_image") || "").toString().trim();
-          if (!payloadBase.reference_image) throw new Error("请先从资产区选择或上传示例图");
-          payloadBase.example_bbox = [x1, y1, x2, y2];
-        }
-
-        appendLog(`提交模板贴图批量任务（数据集 ${imageDirs.length} 个）...`);
-        let latestJobId = "";
-        for (const imageDir of imageDirs) {
-          const result = await submitJson("/api/jobs/template_visual", { ...payloadBase, image_dir: imageDir });
-          latestJobId = result.job_id;
-          appendLog(`模板贴图任务已创建: ${result.job_id} | ${imageDir}`, "ok");
-        }
-        if (latestJobId) openJobSocket(latestJobId);
-        refreshJobs();
-      } catch (err) {
-        appendLog(`提交失败: ${err.message}`, "err");
-      }
-    });
-
-    textForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        const form = new FormData(textForm);
-        const imageDirs = ensureSelectedImageDirs();
-        const promptRaw = (form.get("prompt") || "").toString().trim();
-        const prompts = promptRaw.includes(",")
-          ? promptRaw.split(",").map((x) => x.trim()).filter(Boolean)
-          : promptRaw;
-        const payloadBase = {
-          prompt: prompts,
-          conf: Number(form.get("conf") || 0.25),
-          recursive: form.get("recursive") === "on",
-          save_visualization: form.get("save_visualization") === "on",
-        };
-        appendLog(`提交文本任务（数据集 ${imageDirs.length} 个）...`);
-        let latestJobId = "";
-        for (const imageDir of imageDirs) {
-          const result = await submitJson("/api/jobs/text", { ...payloadBase, image_dir: imageDir });
-          latestJobId = result.job_id;
-          appendLog(`文本任务已创建: ${result.job_id} | ${imageDir}`, "ok");
-        }
-        if (latestJobId) openJobSocket(latestJobId);
-        refreshJobs();
-      } catch (err) {
-        appendLog(`提交失败: ${err.message}`, "err");
-      }
-    });
-
-    pointsForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        const form = new FormData(pointsForm);
-        const imageDirs = ensureSelectedImageDirs();
-        const mode = form.get("points_source_mode");
-        const payloadBase = {
-          conf: Number(form.get("conf") || 0.25),
-          recursive: form.get("recursive") === "on",
-          save_visualization: form.get("save_visualization") === "on",
-          allow_default_points: form.get("allow_default_points") === "on",
-        };
-        if (mode === "global") {
-          payloadBase.global_points = JSON.parse((form.get("global_points") || "[]").toString());
-        } else if (mode === "file") {
-          payloadBase.points_file = (form.get("points_file") || "").toString().trim();
-        } else if (mode === "dir") {
-          payloadBase.points_dir = (form.get("points_dir") || "").toString().trim();
-        }
-        appendLog(`提交点位任务（数据集 ${imageDirs.length} 个）...`);
-        let latestJobId = "";
-        for (const imageDir of imageDirs) {
-          const result = await submitJson("/api/jobs/points", { ...payloadBase, image_dir: imageDir });
-          latestJobId = result.job_id;
-          appendLog(`点位任务已创建: ${result.job_id} | ${imageDir}`, "ok");
-        }
-        if (latestJobId) openJobSocket(latestJobId);
-        refreshJobs();
-      } catch (err) {
-        appendLog(`提交失败: ${err.message}`, "err");
-      }
-    });
-
-    const renderJobPreview = async (job) => {
-      const token = ++previewRenderToken;
-      if (!job) {
-        resultPreviewBox.textContent = "请选择一个任务查看结果";
-        return;
-      }
-      const results = Array.isArray(job.results) ? job.results : [];
-      if (!results.length) {
-        resultPreviewBox.textContent = "该任务暂无可预览结果";
-        return;
-      }
-      resultPreviewBox.innerHTML = "";
-      for (const item of results.slice(0, 8)) {
-        if (token !== previewRenderToken) return;
-        const row = document.createElement("div");
-        row.className = "preview-item";
-        const head = document.createElement("div");
-        head.textContent = `${item.image_name || item.image_path || "-"} | ${item.prompt_type || "-"}${item.num_instances != null ? " | 实例: " + item.num_instances : ""}`;
-        row.appendChild(head);
-        const previewPath = item.prediction_preview_path || item.pasted_preview_path || "";
-        if (previewPath) {
-          try {
-            const blob = await fetchPreviewImageBlob(previewPath);
-            if (token !== previewRenderToken) return;
-            const url = URL.createObjectURL(blob);
-            const img = document.createElement("img");
-            img.className = "preview-thumb";
-            img.src = url;
-            img.onload = () => URL.revokeObjectURL(url);
-            row.appendChild(img);
-          } catch (err) {
-            const tip = document.createElement("div");
-            tip.className = "hint";
-            tip.textContent = `预览加载失败: ${err.message}`;
-            row.appendChild(tip);
-          }
-        }
-        resultPreviewBox.appendChild(row);
-      }
-    };
-    const selectJob = async (jobId) => {
-      if (!jobId) return;
-      const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { headers: buildAuthHeaders() });
-      if (!res.ok) throw new Error(await parseErrorDetail(res));
-      const job = await res.json();
-      selectedJobId = job.job_id || jobId;
-      selectedJobEventId = Number(job.last_event_id || 0);
-      renderJob(job);
-      await renderJobPreview(job);
-      syncDownloadButtonState();
-    };
-    const renderJobsList = (jobs) => {
-      jobsBox.innerHTML = "";
-      if (!jobs.length) {
-        jobsBox.textContent = "暂无任务";
-        return;
-      }
-      jobs.slice(0, 30).forEach((job) => {
-        const item = document.createElement("div");
-        item.className = "job-item";
-        if (job.status === "running") item.classList.add("running");
-        if (selectedJobId && job.job_id === selectedJobId) item.classList.add("selected");
-        item.innerHTML = `
-          <div>${job.job_id.slice(0, 8)} | ${job.job_type} | ${job.status} | ${Math.round(job.progress || 0)}%</div>
-          <div class="job-time">提交: ${fmtTime(job.created_at)} | 开始: ${fmtTime(job.started_at)} | 结束: ${fmtTime(job.finished_at)}</div>
-        `;
-        item.addEventListener("click", async () => {
-          try {
-            await selectJob(job.job_id);
-            renderJobsList(lastJobs);
-          } catch (err) {
-            appendLog(`任务详情加载失败: ${err.message}`, "err");
-          }
-        });
-        jobsBox.appendChild(item);
-      });
-      syncDownloadButtonState();
-    };
-    const refreshJobs = async () => {
-      try {
-        if (!getAuthUser()) {
-          jobsBox.textContent = "请先输入用户名";
-          resultPreviewBox.textContent = "请选择一个任务查看结果";
-          selectedJobId = "";
-          selectedJobEventId = -1;
-          syncDownloadButtonState();
-          return;
-        }
-        const res = await fetch("/api/jobs", { headers: buildAuthHeaders() });
-        if (!res.ok) throw new Error(await parseErrorDetail(res));
-        const jobs = await res.json();
-        lastJobs = Array.isArray(jobs) ? jobs : [];
-        if (!selectedJobId && lastJobs.length) selectedJobId = lastJobs[0].job_id;
-        if (selectedJobId && !lastJobs.some((x) => x.job_id === selectedJobId)) selectedJobId = lastJobs.length ? lastJobs[0].job_id : "";
-        renderJobsList(lastJobs);
-        const selected = currentSelectedJob();
-        if (!selected) {
-          selectedJobEventId = -1;
-          resultPreviewBox.textContent = "请选择一个任务查看结果";
-          return;
-        }
-        renderJob(selected);
-        const currentEventId = Number(selected.last_event_id || 0);
-        if (currentEventId !== selectedJobEventId) {
-          selectedJobEventId = currentEventId;
-          await renderJobPreview(selected);
-        }
-        syncDownloadButtonState();
-      } catch (err) {
-        jobsBox.textContent = `加载任务列表失败: ${err.message}`;
-        syncDownloadButtonState();
-      }
-    };
-
-    saveUserBtn.addEventListener("click", async () => {
-      const username = getAuthUser();
-      if (username) localStorage.setItem(USER_STORAGE_KEY, username);
-      else localStorage.removeItem(USER_STORAGE_KEY);
-      await refreshAuthInfo();
-      try {
-        await refreshStorageData();
-      } catch (err) {
-        appendLog(`资产加载失败: ${err.message}`, "err");
-      }
-      refreshJobs();
-    });
-
-    uploadDatasetBtn.addEventListener("click", async () => {
-      try {
-        ensureAuthUser();
-        const file = stagedDatasetZipFile || (datasetZipInput.files && datasetZipInput.files[0]);
-        if (!file) throw new Error("请先选择 zip 文件");
-        const form = new FormData();
-        form.set("dataset_zip", file, file.name);
-        form.set("dataset_name", (file.name || "dataset").replace(/\.zip$/i, ""));
-        appendLog("上传并解压数据集中...");
-        const res = await fetch("/api/datasets/upload_zip", { method: "POST", headers: buildAuthHeaders(), body: form });
-        if (!res.ok) throw new Error(await parseErrorDetail(res));
-        const data = await res.json();
-        await refreshStorageData();
-        const newDir = (data.image_dir || "").toString().trim();
-        if (newDir) {
-          setSelectedImageDirs([...selectedImageDirs, newDir], true);
-          renderDatasetList();
-        }
-        stagedDatasetZipFile = null;
-        datasetZipInput.value = "";
-        datasetDropHint.textContent = "拖拽 ZIP 到此区域，或点击“选择 ZIP”后再上传";
-        appendLog(`上传完成: ${data.dataset_id}, 图像数 ${data.total_images}`, "ok");
-      } catch (err) {
-        appendLog(`上传失败: ${err.message}`, "err");
-      }
-    });
-
-    downloadResultBtn.addEventListener("click", async () => {
-      if (downloadInProgress) return;
-      try {
-        ensureAuthUser();
-        const selected = currentSelectedJob();
-        const jobId = (selected?.job_id || selectedJobId || jobIdEl.textContent || "").toString().trim();
-        if (!jobId || jobId === "-") throw new Error("请先从最近任务中选择可下载任务");
-        if (!selected || selected.status !== "completed") throw new Error("仅已完成任务可下载结果 ZIP");
-        downloadInProgress = true;
-        syncDownloadButtonState();
-        appendLog(`打包并下载任务结果: ${jobId}`);
-        const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/result.zip`, { headers: buildAuthHeaders() });
-        if (!res.ok) throw new Error(await parseErrorDetail(res));
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${jobId}_result.zip`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-        appendLog("结果下载已触发", "ok");
-      } catch (err) {
-        appendLog(`下载失败: ${err.message}`, "err");
-      } finally {
-        downloadInProgress = false;
-        syncDownloadButtonState();
-      }
-    });
-
-    switchTab("template");
-    authUserInput.value = localStorage.getItem(USER_STORAGE_KEY) || "";
-    refreshAuthInfo();
-    refreshStorageData().catch((err) => appendLog(`资产加载失败: ${err.message}`, "err"));
-    visualCanvas.width = 1200;
-    visualCanvas.height = 320;
-    templateCanvas.width = 1200;
-    templateCanvas.height = 320;
-    drawPlaceholder(visualCtx, visualCanvas, "请先上传图像，再在画布中拖拽框选一个示例目标");
-    drawPlaceholder(templateCtx, templateCanvas, "选择或上传示例图后，在画布中框选目标");
-    syncDownloadButtonState();
-    refreshJobs();
-    setInterval(refreshJobs, 3000);
+  <script src="/static/app.js"></script>
+  <script>
+    // Initialize icons
+    lucide.createIcons();
   </script>
 </body>
+
 </html>

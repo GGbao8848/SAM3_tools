@@ -82,6 +82,16 @@ class JobManager:
                 jobs = [job for job in jobs if job.owner == owner]
             return [job.to_dict() for job in jobs]
 
+    def delete_job(self, job_id: str, owner: str | None = None) -> bool:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return False
+            if owner is not None and job.owner != owner:
+                return False
+            del self._jobs[job_id]
+            return True
+
     def mark_running(self, job_id: str, total_images: int) -> None:
         with self._lock:
             job = self._jobs[job_id]

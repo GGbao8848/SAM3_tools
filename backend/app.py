@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -178,6 +178,7 @@ job_manager = JobManager()
 job_semaphore = asyncio.Semaphore(1)
 job_queue: asyncio.Queue[tuple[str, str, Any]] = asyncio.Queue()
 job_worker_task: asyncio.Task | None = None
+job_history_lock = Lock()
 
 
 async def _job_worker_loop() -> None:
@@ -412,10 +413,19 @@ def _get_ws_user(websocket: WebSocket) -> str | None:
 
 
 def _job_response(job_id: str, username: str) -> JobStateResponse:
+    _backfill_job_history_from_outputs(username)
+
     job = job_manager.get_job(job_id, owner=username)
-    if job is None:
-        raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
-    return JobStateResponse(**job.to_dict())
+    if job is not None:
+        return JobStateResponse(**job.to_dict())
+
+    history_payload = _get_job_history_payload(username, job_id)
+    if history_payload is not None:
+        history_item = _job_payload_to_response(history_payload)
+        if history_item is not None:
+            return history_item
+
+    raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
 
 
 def _parse_bool_form(value: str | bool) -> bool:
@@ -469,9 +479,11 @@ async def _run_text_job(job_id: str, request: TextBatchRequest) -> None:
                 raise FileNotFoundError(f"Model not found: {model_path}. Put model at models/sam3.pt")
 
             job_manager.mark_running(job_id, total_images=len(images))
+            _persist_job_snapshot(job_id)
             if used_recursive and not request.recursive:
                 request.recursive = True
                 job_manager.update_job(job_id, message="No top-level images found; switched to recursive scan")
+                _persist_job_snapshot(job_id)
 
             def on_progress(**kwargs):
                 job_manager.update_job(job_id, **kwargs)
@@ -486,8 +498,10 @@ async def _run_text_job(job_id: str, request: TextBatchRequest) -> None:
             else:
                 message = "Job completed"
             job_manager.mark_completed(job_id, message=message)
+            _persist_job_snapshot(job_id)
         except Exception as exc:  # noqa: BLE001
             job_manager.mark_failed(job_id, str(exc))
+            _persist_job_snapshot(job_id)
 
 
 async def _run_points_job(job_id: str, request: PointsBatchRequest) -> None:
@@ -507,9 +521,11 @@ async def _run_points_job(job_id: str, request: PointsBatchRequest) -> None:
                 raise FileNotFoundError(f"Model not found: {model_path}. Put model at models/sam3.pt")
 
             job_manager.mark_running(job_id, total_images=len(images))
+            _persist_job_snapshot(job_id)
             if used_recursive and not request.recursive:
                 request.recursive = True
                 job_manager.update_job(job_id, message="No top-level images found; switched to recursive scan")
+                _persist_job_snapshot(job_id)
 
             def on_progress(**kwargs):
                 job_manager.update_job(job_id, **kwargs)
@@ -524,8 +540,10 @@ async def _run_points_job(job_id: str, request: PointsBatchRequest) -> None:
             else:
                 message = "Job completed"
             job_manager.mark_completed(job_id, message=message)
+            _persist_job_snapshot(job_id)
         except Exception as exc:  # noqa: BLE001
             job_manager.mark_failed(job_id, str(exc))
+            _persist_job_snapshot(job_id)
 
 
 async def _run_template_visual_job(job_id: str, request: TemplateVisualBatchRequest) -> None:
@@ -545,9 +563,11 @@ async def _run_template_visual_job(job_id: str, request: TemplateVisualBatchRequ
                 raise FileNotFoundError(f"Model not found: {model_path}. Put model at models/sam3.pt")
 
             job_manager.mark_running(job_id, total_images=len(images))
+            _persist_job_snapshot(job_id)
             if used_recursive and not request.recursive:
                 request.recursive = True
                 job_manager.update_job(job_id, message="No top-level images found; switched to recursive scan")
+                _persist_job_snapshot(job_id)
 
             def on_progress(**kwargs):
                 job_manager.update_job(job_id, **kwargs)
@@ -562,8 +582,10 @@ async def _run_template_visual_job(job_id: str, request: TemplateVisualBatchRequ
             else:
                 message = "Job completed"
             job_manager.mark_completed(job_id, message=message)
+            _persist_job_snapshot(job_id)
         except Exception as exc:  # noqa: BLE001
             job_manager.mark_failed(job_id, str(exc))
+            _persist_job_snapshot(job_id)
 
 
 def _extract_zip_safely(zip_path: Path, extract_dir: Path) -> None:
@@ -613,6 +635,288 @@ def _safe_remove_file(path: Path) -> None:
             path.unlink()
     except Exception:
         return
+
+
+def _job_history_file(username: str) -> Path:
+    jobs_root = _resolve_user_path(username, "jobs", expect_dir=True, create_dir=True)
+    return jobs_root / "history.json"
+
+
+def _job_history_backfill_marker(username: str) -> Path:
+    jobs_root = _resolve_user_path(username, "jobs", expect_dir=True, create_dir=True)
+    return jobs_root / ".history_backfilled_v1"
+
+
+def _infer_job_type_from_output_dir(output_dir_name: str) -> str:
+    name = str(output_dir_name or "").strip().lower()
+    if name.startswith("template_"):
+        return "template_visual"
+    if name.startswith("text_"):
+        return "text"
+    if name.startswith("points_"):
+        return "points"
+    if name.startswith("oneshot_"):
+        return "visual_oneshot"
+    return "unknown"
+
+
+def _count_root_annotation_stems(output_dir: Path) -> int:
+    stems: set[str] = set()
+    try:
+        for file_path in output_dir.iterdir():
+            if not file_path.is_file():
+                continue
+            suffix = file_path.suffix.lower()
+            if suffix in {".xml", ".json"}:
+                stems.add(file_path.stem)
+    except Exception:
+        return 0
+    return len(stems)
+
+
+def _discover_template_results(username: str, output_dir: Path) -> list[dict[str, Any]]:
+    pasted_dir = output_dir / "_template_pasted_preview"
+    prediction_dir = output_dir / "_template_prediction_preview"
+
+    pasted_map: dict[str, tuple[str, str]] = {}
+    prediction_map: dict[str, tuple[str, str]] = {}
+
+    if pasted_dir.exists() and pasted_dir.is_dir():
+        for file_path in sorted([p for p in pasted_dir.iterdir() if p.is_file()]):
+            if file_path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+                continue
+            pasted_map[file_path.stem] = (file_path.name, _relative_user_path(username, file_path))
+
+    if prediction_dir.exists() and prediction_dir.is_dir():
+        for file_path in sorted([p for p in prediction_dir.iterdir() if p.is_file()]):
+            if file_path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+                continue
+            prediction_map[file_path.stem] = (file_path.name, _relative_user_path(username, file_path))
+
+    if not pasted_map and not prediction_map:
+        return []
+
+    results: list[dict[str, Any]] = []
+    for stem in sorted(set(pasted_map.keys()) | set(prediction_map.keys())):
+        pasted_name, pasted_rel = pasted_map.get(stem, (None, None))
+        pred_name, pred_rel = prediction_map.get(stem, (None, None))
+        image_name = pasted_name or pred_name or stem
+        results.append(
+            {
+                "image_name": image_name,
+                "pasted_preview_path": pasted_rel,
+                "prediction_preview_path": pred_rel,
+            }
+        )
+    return results
+
+
+def _build_legacy_job_payload(username: str, output_dir: Path) -> dict[str, Any] | None:
+    if not output_dir.exists() or not output_dir.is_dir():
+        return None
+
+    has_any_file = any(p.is_file() for p in output_dir.rglob("*"))
+    if not has_any_file:
+        return None
+
+    job_type = _infer_job_type_from_output_dir(output_dir.name)
+    processed_images = _count_root_annotation_stems(output_dir)
+    results: list[dict[str, Any]] = []
+    if job_type == "template_visual":
+        results = _discover_template_results(username, output_dir)
+        if processed_images <= 0:
+            processed_images = len(results)
+    if processed_images <= 0:
+        processed_images = sum(1 for p in output_dir.rglob("*") if p.is_file() and p.suffix.lower() in {".xml", ".json"})
+
+    created_dt = _mtime_to_datetime(output_dir) or datetime.utcnow()
+    return {
+        "job_id": f"legacy_{output_dir.name}",
+        "job_type": job_type,
+        "owner": username,
+        "status": "completed",
+        "message": "Recovered from existing output directory",
+        "progress": 100.0,
+        "total_images": processed_images,
+        "processed_images": processed_images,
+        "skipped_images": 0,
+        "failed_images": 0,
+        "current_image": None,
+        "output_dir": _relative_user_path(username, output_dir),
+        "created_at": created_dt,
+        "started_at": created_dt,
+        "finished_at": created_dt,
+        "error": None,
+        "last_event_id": 1,
+        "results": results,
+    }
+
+
+def _discover_legacy_job_payloads(username: str, existing_ids: set[str]) -> dict[str, dict[str, Any]]:
+    outputs_root = _resolve_user_path(username, "outputs", must_exist=False, expect_dir=True)
+    if not outputs_root.exists() or not outputs_root.is_dir():
+        return {}
+
+    payloads: dict[str, dict[str, Any]] = {}
+    output_dirs = sorted(
+        [p for p in outputs_root.iterdir() if p.is_dir()],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for output_dir in output_dirs:
+        legacy_id = f"legacy_{output_dir.name}"
+        if legacy_id in existing_ids:
+            continue
+        payload = _build_legacy_job_payload(username, output_dir)
+        if payload is None:
+            continue
+        payloads[legacy_id] = payload
+    return payloads
+
+
+def _backfill_job_history_from_outputs(username: str) -> None:
+    marker = _job_history_backfill_marker(username)
+    with job_history_lock:
+        if marker.exists():
+            return
+
+        items = _load_job_history_map(username)
+        discovered = _discover_legacy_job_payloads(username, set(items.keys()))
+        if discovered:
+            items.update(discovered)
+            _save_job_history_map(username, items)
+
+        marker.write_text("ok\n", encoding="utf-8")
+
+
+def _parse_datetime_value(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = f"{text[:-1]}+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+            if parsed.tzinfo is not None:
+                return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+            return parsed
+        except ValueError:
+            return None
+    return None
+
+
+def _load_job_history_map(username: str) -> dict[str, dict[str, Any]]:
+    history_file = _job_history_file(username)
+    if not history_file.exists():
+        return {}
+    try:
+        payload = json.loads(history_file.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(payload, list):
+        return {}
+
+    items: dict[str, dict[str, Any]] = {}
+    for raw in payload:
+        if not isinstance(raw, dict):
+            continue
+        item = dict(raw)
+        job_id = str(item.get("job_id") or "").strip()
+        if not job_id:
+            continue
+        owner = str(item.get("owner") or "").strip() or username
+        if owner != username:
+            continue
+        item["owner"] = username
+        items[job_id] = item
+    return items
+
+
+def _history_sort_key(item: dict[str, Any]) -> str:
+    value = item.get("created_at")
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str):
+        return value
+    return ""
+
+
+def _save_job_history_map(username: str, items: dict[str, dict[str, Any]]) -> None:
+    history_file = _job_history_file(username)
+    serializable = [jsonable_encoder(item) for item in items.values()]
+    serializable.sort(key=_history_sort_key, reverse=True)
+    history_file.write_text(json.dumps(serializable, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _upsert_job_history_payload(username: str, payload: dict[str, Any]) -> None:
+    job_id = str(payload.get("job_id") or "").strip()
+    if not job_id:
+        return
+    with job_history_lock:
+        items = _load_job_history_map(username)
+        items[job_id] = jsonable_encoder(payload)
+        _save_job_history_map(username, items)
+
+
+def _remove_job_history_payload(username: str, job_id: str) -> dict[str, Any] | None:
+    with job_history_lock:
+        items = _load_job_history_map(username)
+        removed = items.pop(job_id, None)
+        if removed is None:
+            return None
+        _save_job_history_map(username, items)
+        return removed
+
+
+def _get_job_history_payload(username: str, job_id: str) -> dict[str, Any] | None:
+    with job_history_lock:
+        return _load_job_history_map(username).get(job_id)
+
+
+def _list_job_history_payloads(username: str) -> list[dict[str, Any]]:
+    with job_history_lock:
+        items = list(_load_job_history_map(username).values())
+    items.sort(key=_history_sort_key, reverse=True)
+    return items
+
+
+def _job_payload_to_response(payload: dict[str, Any]) -> JobStateResponse | None:
+    try:
+        data = dict(payload)
+        data["job_id"] = str(data.get("job_id") or "").strip()
+        data["job_type"] = str(data.get("job_type") or "unknown").strip() or "unknown"
+        data["owner"] = str(data.get("owner") or "").strip()
+        data["status"] = str(data.get("status") or "queued").strip() or "queued"
+        data["message"] = str(data.get("message") or "").strip() or "Job queued"
+        data["progress"] = float(data.get("progress") or 0.0)
+        data["total_images"] = int(data.get("total_images") or 0)
+        data["processed_images"] = int(data.get("processed_images") or 0)
+        data["skipped_images"] = int(data.get("skipped_images") or 0)
+        data["failed_images"] = int(data.get("failed_images") or 0)
+        data["last_event_id"] = int(data.get("last_event_id") or 0)
+        data["current_image"] = data.get("current_image")
+        data["output_dir"] = data.get("output_dir")
+        data["error"] = data.get("error")
+        data["results"] = data.get("results") if isinstance(data.get("results"), list) else []
+        data["created_at"] = _parse_datetime_value(data.get("created_at")) or datetime.utcnow()
+        data["started_at"] = _parse_datetime_value(data.get("started_at"))
+        data["finished_at"] = _parse_datetime_value(data.get("finished_at"))
+
+        if not data["job_id"] or not data["owner"]:
+            return None
+        return JobStateResponse(**data)
+    except Exception:
+        return None
+
+
+def _persist_job_snapshot(job_id: str) -> None:
+    job = job_manager.get_job(job_id)
+    if job is None:
+        return
+    _upsert_job_history_payload(job.owner, job.to_dict())
 
 
 def _collect_images_with_fallback(
@@ -826,6 +1130,7 @@ async def create_text_job(request: TextBatchRequest, current_user: str = Depends
     job = job_manager.create_job(job_type="text", output_dir=request.output_dir, owner=current_user)
     await job_queue.put((job.job_id, "text", request))
     job_manager.update_job(job.job_id, message=f"Job queued (position: {job_queue.qsize()})")
+    _persist_job_snapshot(job.job_id)
     return JobCreateResponse(job_id=job.job_id, status=job.status)
 
 
@@ -840,6 +1145,7 @@ async def create_points_job(request: PointsBatchRequest, current_user: str = Dep
     job = job_manager.create_job(job_type="points", output_dir=request.output_dir, owner=current_user)
     await job_queue.put((job.job_id, "points", request))
     job_manager.update_job(job.job_id, message=f"Job queued (position: {job_queue.qsize()})")
+    _persist_job_snapshot(job.job_id)
     return JobCreateResponse(job_id=job.job_id, status=job.status)
 
 
@@ -870,6 +1176,7 @@ async def create_template_visual_job(
     job = job_manager.create_job(job_type="template_visual", output_dir=request.output_dir, owner=current_user)
     await job_queue.put((job.job_id, "template_visual", request))
     job_manager.update_job(job.job_id, message=f"Job queued (position: {job_queue.qsize()})")
+    _persist_job_snapshot(job.job_id)
     return JobCreateResponse(job_id=job.job_id, status=job.status)
 
 
@@ -1004,21 +1311,55 @@ def get_job(job_id: str, current_user: str = Depends(get_current_user)) -> JobSt
 
 @app.get("/api/jobs", response_model=list[JobStateResponse])
 def list_jobs(current_user: str = Depends(get_current_user)) -> list[JobStateResponse]:
-    items = job_manager.list_jobs(owner=current_user)
-    return [JobStateResponse(**item) for item in items]
+    _backfill_job_history_from_outputs(current_user)
+
+    merged: dict[str, dict[str, Any]] = {}
+
+    for item in _list_job_history_payloads(current_user):
+        job_id = str(item.get("job_id") or "").strip()
+        if job_id:
+            merged[job_id] = item
+
+    for item in job_manager.list_jobs(owner=current_user):
+        job_id = str(item.get("job_id") or "").strip()
+        if job_id:
+            merged[job_id] = item
+
+    responses: list[JobStateResponse] = []
+    for payload in merged.values():
+        parsed = _job_payload_to_response(payload)
+        if parsed is not None:
+            summary_payload = parsed.dict()
+            summary_payload["results"] = []
+            responses.append(JobStateResponse(**summary_payload))
+    responses.sort(key=lambda x: x.created_at, reverse=True)
+    return responses
 
 
 @app.get("/api/jobs/{job_id}/result.zip")
 async def download_job_result_zip(job_id: str, current_user: str = Depends(get_current_user)) -> FileResponse:
+    _backfill_job_history_from_outputs(current_user)
+
+    status = ""
+    output_dir_raw: str | None = None
+
     job = job_manager.get_job(job_id, owner=current_user)
-    if job is None:
-        raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
-    if job.status != "completed":
+    if job is not None:
+        status = job.status
+        output_dir_raw = job.output_dir
+    else:
+        history_payload = _get_job_history_payload(current_user, job_id)
+        if history_payload is None:
+            raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
+        status = str(history_payload.get("status") or "").strip()
+        output_dir_raw = str(history_payload.get("output_dir") or "").strip() or None
+
+    if status != "completed":
         raise HTTPException(status_code=400, detail="Job is not completed yet")
-    if not job.output_dir:
+    if not output_dir_raw:
         raise HTTPException(status_code=400, detail="Job output directory is empty")
 
-    output_dir = _resolve_user_path(current_user, job.output_dir, must_exist=True, expect_dir=True)
+    output_dir = _resolve_user_path(current_user, output_dir_raw, must_exist=True, expect_dir=True)
     bundle_path = _resolve_user_path(
         current_user,
         f"tmp/downloads/{job_id}_{uuid4().hex[:10]}.zip",
@@ -1036,6 +1377,42 @@ async def download_job_result_zip(job_id: str, current_user: str = Depends(get_c
         filename=f"{job_id}_result.zip",
         background=BackgroundTask(_safe_remove_file, bundle_path),
     )
+
+
+@app.delete("/api/jobs/{job_id}")
+def delete_job(
+    job_id: str,
+    delete_output: bool = False,
+    current_user: str = Depends(get_current_user),
+) -> dict[str, Any]:
+    _backfill_job_history_from_outputs(current_user)
+
+    runtime_job = job_manager.get_job(job_id, owner=current_user)
+    if runtime_job is not None and runtime_job.status == "running":
+        raise HTTPException(status_code=400, detail="Running job cannot be deleted")
+
+    output_dir_raw = runtime_job.output_dir if runtime_job is not None else None
+    removed_runtime = job_manager.delete_job(job_id, owner=current_user) if runtime_job is not None else False
+    removed_history = _remove_job_history_payload(current_user, job_id)
+
+    if removed_history is not None and not output_dir_raw:
+        output_dir_raw = str(removed_history.get("output_dir") or "").strip() or None
+
+    if not removed_runtime and removed_history is None:
+        raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
+
+    deleted_output = False
+    if delete_output and output_dir_raw:
+        output_dir = _resolve_user_path(current_user, output_dir_raw, must_exist=False, expect_dir=True)
+        if output_dir.exists() and output_dir.is_dir():
+            shutil.rmtree(output_dir, ignore_errors=True)
+            deleted_output = True
+
+    return {
+        "status": "ok",
+        "job_id": job_id,
+        "deleted_output": deleted_output,
+    }
 
 
 @app.websocket("/ws/jobs/{job_id}")
