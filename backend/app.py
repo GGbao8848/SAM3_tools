@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -56,6 +57,9 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = PROJECT_DIR / "frontend"
 MODEL_DIR = PROJECT_DIR / "models"
 DEFAULT_MODEL_PATH = MODEL_DIR / "sam3.pt"
+MODEL_IDLE_SECONDS = float(os.getenv("SAM3_MODEL_IDLE_SECONDS", "600"))
+MODEL_IDLE_CHECK_SECONDS = float(os.getenv("SAM3_MODEL_IDLE_CHECK_SECONDS", "30"))
+logger = logging.getLogger(__name__)
 
 
 def _init_workspace_root() -> Path:
@@ -178,6 +182,7 @@ job_manager = JobManager()
 job_semaphore = asyncio.Semaphore(1)
 job_queue: asyncio.Queue[tuple[str, str, Any]] = asyncio.Queue()
 job_worker_task: asyncio.Task | None = None
+model_idle_task: asyncio.Task | None = None
 job_history_lock = Lock()
 
 
@@ -199,24 +204,59 @@ async def _job_worker_loop() -> None:
             job_queue.task_done()
 
 
+async def _model_idle_reaper_loop() -> None:
+    interval = max(5.0, MODEL_IDLE_CHECK_SECONDS)
+    idle_limit = max(60.0, MODEL_IDLE_SECONDS)
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            released = await asyncio.to_thread(SAM3SegmentationAPI.release_shared_model_if_idle, idle_limit)
+            if released:
+                logger.info("SAM3 model released after %.1f seconds idle", idle_limit)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("SAM3 idle reaper failed: %s", exc)
+
+
 @app.on_event("startup")
 async def _startup_job_worker() -> None:
-    global job_worker_task
+    global job_worker_task, model_idle_task
     if job_worker_task is None or job_worker_task.done():
         job_worker_task = asyncio.create_task(_job_worker_loop(), name="sam3-job-worker")
+    if model_idle_task is None or model_idle_task.done():
+        model_idle_task = asyncio.create_task(_model_idle_reaper_loop(), name="sam3-model-idle-reaper")
+
+    if DEFAULT_MODEL_PATH.exists():
+        try:
+            await asyncio.to_thread(SAM3SegmentationAPI.preload_shared_model, DEFAULT_MODEL_PATH)
+            logger.info("SAM3 model preloaded at startup: %s", DEFAULT_MODEL_PATH)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("SAM3 model preload failed: %s", exc)
+    else:
+        logger.warning("SAM3 model path does not exist at startup: %s", DEFAULT_MODEL_PATH)
 
 
 @app.on_event("shutdown")
 async def _shutdown_job_worker() -> None:
-    global job_worker_task
-    if job_worker_task is None:
-        return
-    job_worker_task.cancel()
-    try:
-        await job_worker_task
-    except asyncio.CancelledError:
-        pass
-    job_worker_task = None
+    global job_worker_task, model_idle_task
+    if model_idle_task is not None:
+        model_idle_task.cancel()
+        try:
+            await model_idle_task
+        except asyncio.CancelledError:
+            pass
+        model_idle_task = None
+
+    if job_worker_task is not None:
+        job_worker_task.cancel()
+        try:
+            await job_worker_task
+        except asyncio.CancelledError:
+            pass
+        job_worker_task = None
+
+    await asyncio.to_thread(SAM3SegmentationAPI.force_release_shared_model)
 
 
 def _parse_bearer_token(authorization: str | None, x_api_key: str | None = None) -> str | None:

@@ -1,6 +1,10 @@
 import json
+import gc
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterable
 import xml.etree.ElementTree as ET
 
@@ -8,6 +12,11 @@ import cv2
 import numpy as np
 from ultralytics import SAM
 from ultralytics.models.sam import SAM3SemanticPredictor
+
+try:
+    import torch
+except Exception:  # pragma: no cover
+    torch = None  # type: ignore[assignment]
 
 
 @dataclass
@@ -20,6 +29,13 @@ class SavedAnnotation:
 
 class SAM3SegmentationAPI:
     """Unified SAM3 API for prompt-based segmentation and annotation export."""
+    _runtime_lock = Lock()
+    _inference_lock = Lock()
+    _shared_model: SAM | None = None
+    _shared_model_path: Path | None = None
+    _shared_semantic_predictor: SAM3SemanticPredictor | None = None
+    _last_active_monotonic: float = 0.0
+    _active_inference: int = 0
 
     def __init__(
         self,
@@ -33,7 +49,8 @@ class SAM3SegmentationAPI:
         self.model_path = Path(model_path)
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.model = SAM(str(self.model_path))
+        self.__class__.preload_shared_model(self.model_path)
+        self.model = self.__class__._shared_model
         self._semantic_predictor = None
         self.predict_defaults = {
             "conf": conf,
@@ -42,18 +59,104 @@ class SAM3SegmentationAPI:
         }
         self.predict_defaults.update(predict_kwargs)
 
+    @classmethod
+    def _ensure_shared_model_loaded_locked(cls, model_path: Path) -> None:
+        if cls._shared_model is not None and cls._shared_model_path == model_path:
+            cls._touch_locked()
+            return
+        cls._release_shared_model_locked()
+        cls._shared_model = SAM(str(model_path))
+        cls._shared_model_path = model_path
+        cls._touch_locked()
+
+    @classmethod
+    def _release_shared_model_locked(cls) -> None:
+        model = cls._shared_model
+        predictor = cls._shared_semantic_predictor
+        cls._shared_model = None
+        cls._shared_model_path = None
+        cls._shared_semantic_predictor = None
+        cls._last_active_monotonic = 0.0
+        del predictor
+        del model
+        gc.collect()
+        if torch is not None and hasattr(torch, "cuda") and torch.cuda.is_available():
+            try:
+                torch.cuda.empty_cache()
+                if hasattr(torch.cuda, "ipc_collect"):
+                    torch.cuda.ipc_collect()
+            except Exception:
+                pass
+
+    @classmethod
+    def _touch_locked(cls) -> None:
+        cls._last_active_monotonic = time.monotonic()
+
+    @classmethod
+    def preload_shared_model(cls, model_path: str | Path) -> None:
+        model_path = Path(model_path)
+        with cls._runtime_lock:
+            cls._ensure_shared_model_loaded_locked(model_path)
+
+    @classmethod
+    def release_shared_model_if_idle(cls, idle_seconds: float = 600.0) -> bool:
+        if idle_seconds <= 0:
+            idle_seconds = 0.0
+        with cls._runtime_lock:
+            if cls._shared_model is None:
+                return False
+            if cls._active_inference > 0:
+                return False
+            idle_for = time.monotonic() - cls._last_active_monotonic
+            if idle_for < idle_seconds:
+                return False
+            cls._release_shared_model_locked()
+            return True
+
+    @classmethod
+    def force_release_shared_model(cls) -> None:
+        with cls._runtime_lock:
+            if cls._active_inference > 0:
+                return
+            cls._release_shared_model_locked()
+
+    @contextmanager
+    def _inference_guard(self):
+        cls = self.__class__
+        with cls._inference_lock:
+            with cls._runtime_lock:
+                cls._ensure_shared_model_loaded_locked(self.model_path)
+                cls._active_inference += 1
+                cls._touch_locked()
+                self.model = cls._shared_model
+            try:
+                yield
+            finally:
+                with cls._runtime_lock:
+                    cls._active_inference = max(0, cls._active_inference - 1)
+                    cls._touch_locked()
+
     def _get_semantic_predictor(self) -> SAM3SemanticPredictor:
-        if self._semantic_predictor is None:
-            overrides = dict(
-                conf=self.predict_defaults.get("conf", 0.25),
-                task="segment",
-                mode="predict",
-                model=str(self.model_path),
-                half=self.predict_defaults.get("half", True),
-                save=self.predict_defaults.get("save", False),
-            )
-            self._semantic_predictor = SAM3SemanticPredictor(overrides=overrides)
-        return self._semantic_predictor
+        cls = self.__class__
+        with cls._runtime_lock:
+            if cls._shared_semantic_predictor is None:
+                overrides = dict(
+                    conf=self.predict_defaults.get("conf", 0.25),
+                    task="segment",
+                    mode="predict",
+                    model=str(self.model_path),
+                    half=self.predict_defaults.get("half", True),
+                    save=self.predict_defaults.get("save", False),
+                )
+                cls._shared_semantic_predictor = SAM3SemanticPredictor(overrides=overrides)
+
+            predictor = cls._shared_semantic_predictor
+            # Keep predictor runtime args aligned with current request-level defaults.
+            if hasattr(predictor, "args"):
+                predictor.args.conf = self.predict_defaults.get("conf", 0.25)
+                predictor.args.half = self.predict_defaults.get("half", True)
+                predictor.args.save = self.predict_defaults.get("save", False)
+            return predictor
 
     def predict(
         self,
@@ -76,7 +179,8 @@ class SAM3SegmentationAPI:
         if bboxes is not None:
             params["bboxes"] = self._normalize_bboxes(bboxes)
 
-        results = self.model.predict(source=source, **params)
+        with self._inference_guard():
+            results = self.model.predict(source=source, **params)
         return list(results) if isinstance(results, (list, tuple)) else [results]
 
     def predict_by_points(
@@ -101,11 +205,12 @@ class SAM3SegmentationAPI:
         source: str | Path,
         text: str | list[str],
     ) -> list[Any]:
-        predictor = self._get_semantic_predictor()
         source = str(source)
         text_prompts = [text] if isinstance(text, str) else list(text)
-        predictor.set_image(source)
-        results = predictor(text=text_prompts)
+        with self._inference_guard():
+            predictor = self._get_semantic_predictor()
+            predictor.set_image(source)
+            results = predictor(text=text_prompts)
         return list(results) if isinstance(results, (list, tuple)) else [results]
 
     def predict_by_visual_example(
@@ -115,30 +220,31 @@ class SAM3SegmentationAPI:
         text: str | list[str] | None = None,
     ) -> list[Any]:
         """Use one visual example box to discover and segment same-type targets on the whole image."""
-        predictor = self._get_semantic_predictor()
         bboxes = self._normalize_bboxes(bbox)
         text_prompts = None if text is None else ([text] if isinstance(text, str) else list(text))
 
         source_path: str | None = None
-        if isinstance(source, (str, Path)):
-            source_path = str(source)
-            image = cv2.imread(source_path)
-            if image is None:
-                raise ValueError(f"Failed to read image: {source_path}")
-            predictor.set_image(source_path)
-        elif isinstance(source, np.ndarray):
-            image = source
-            predictor.set_image(image)
-        else:
-            raise TypeError(f"Unsupported source type for visual prompt: {type(source)}")
+        with self._inference_guard():
+            predictor = self._get_semantic_predictor()
+            if isinstance(source, (str, Path)):
+                source_path = str(source)
+                image = cv2.imread(source_path)
+                if image is None:
+                    raise ValueError(f"Failed to read image: {source_path}")
+                predictor.set_image(source_path)
+            elif isinstance(source, np.ndarray):
+                image = source
+                predictor.set_image(image)
+            else:
+                raise TypeError(f"Unsupported source type for visual prompt: {type(source)}")
 
-        src_shape = image.shape[:2]
-        masks, boxes = predictor.inference_features(
-            predictor.features,
-            src_shape=src_shape,
-            bboxes=bboxes,
-            text=text_prompts,
-        )
+            src_shape = image.shape[:2]
+            masks, boxes = predictor.inference_features(
+                predictor.features,
+                src_shape=src_shape,
+                bboxes=bboxes,
+                text=text_prompts,
+            )
 
         if masks is None:
             return []
