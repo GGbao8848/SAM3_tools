@@ -91,6 +91,7 @@ const app = createApp({
         // Storage assets
         const datasets = ref([]);
         const selectedDatasets = ref([]);
+        const expandedDatasets = ref({});
         const referenceAssets = ref([]);
         const selectedReference = ref('');
         const templateAssets = ref([]);
@@ -226,6 +227,20 @@ const app = createApp({
                 selectedDatasets.value = selectedDatasets.value.filter(d => d !== dir);
             } else {
                 selectedDatasets.value.push(dir);
+            }
+        };
+
+        const toggleDatasetExpand = async (id) => {
+            if (expandedDatasets.value[id]) {
+                delete expandedDatasets.value[id];
+                return;
+            }
+            expandedDatasets.value[id] = { loading: true, images: [] };
+            try {
+                const fetched = await fetchJson(`/api/storage/datasets/${encodeURIComponent(id)}/images`);
+                expandedDatasets.value[id] = { loading: false, images: fetched || [] };
+            } catch (err) {
+                expandedDatasets.value[id] = { loading: false, images: [], error: err.message };
             }
         };
 
@@ -650,6 +665,7 @@ const app = createApp({
 
         // Tab switching fix for canvas bounding box
         watch(activeTab, (newTab) => {
+            activeBox.value = null; // Clear box on tab switch
             // Clear box if switching to visual -> template or vice versa and source changed
             if (newTab === 'visual') {
                 selectedReference.value = ''; // Detach template ref
@@ -668,7 +684,7 @@ const app = createApp({
         return {
             authUsername, loggedInUser, saveAuth,
             tabs, activeTab, activeTabLabel,
-            datasets, selectedDatasets, handleDatasetUpload, toggleDatasetSelection, deleteDataset, refreshStorage,
+            datasets, selectedDatasets, expandedDatasets, handleDatasetUpload, toggleDatasetSelection, toggleDatasetExpand, deleteDataset, refreshStorage,
             referenceAssets, selectedReference, selectReference, handleAssetUpload, deleteAsset,
             templateAssets, selectedTemplate,
             config,
