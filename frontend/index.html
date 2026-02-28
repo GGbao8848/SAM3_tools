@@ -104,27 +104,57 @@
       letter-spacing: 0.2px;
     }
 
-    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
-    .dataset-box {
-      margin-bottom: 12px;
-      border: 1px solid #d3e3d7;
-      border-radius: 12px;
-      background: #f7fbf7;
-      padding: 10px;
-      display: grid;
+    .tabs {
+      display: flex;
       gap: 8px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
     }
-    .dataset-box h3 {
-      margin: 0;
-      font-size: 14px;
-      color: #2d4036;
+    .task-layout {
+      display: grid;
+      gap: 12px;
+      margin-bottom: 12px;
     }
-    .asset-grid {
+    .task-region {
+      border: 1px solid #d3e3d7;
+      border-radius: 14px;
+      background: #f7fbf7;
+      padding: 12px;
       display: grid;
       gap: 10px;
-      grid-template-columns: 1fr 1fr;
     }
-    .asset-card {
+    .region-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .region-head h3 {
+      margin: 0;
+      font-size: 15px;
+      color: #244136;
+    }
+    .region-desc {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .region-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      align-items: start;
+    }
+    .asset-zone-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      align-items: start;
+    }
+    .resource-panel,
+    .upload-asset-panel {
       border: 1px solid #d8e7dd;
       border-radius: 12px;
       background: #fbfefc;
@@ -132,36 +162,13 @@
       display: grid;
       gap: 8px;
       align-content: start;
+      min-height: 132px;
     }
-    .asset-card h3 {
+    .resource-panel h4,
+    .upload-asset-panel h4 {
       margin: 0;
-      font-size: 14px;
+      font-size: 13px;
       color: #2b3f34;
-    }
-    .asset-actions {
-      display: grid;
-      grid-template-columns: 1fr 1fr 1fr;
-      gap: 8px;
-    }
-    .asset-btn {
-      border: 1px solid #bfd6c7;
-      border-radius: 10px;
-      background: #f7fbf8;
-      color: #29463b;
-      font-size: 12px;
-      padding: 8px 9px;
-      cursor: pointer;
-      font-weight: 600;
-    }
-    .asset-note {
-      font-size: 12px;
-      color: var(--muted);
-      min-height: 18px;
-    }
-    .drop-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
     }
     .drop-zone {
       border: 1px dashed #96b8a6;
@@ -184,6 +191,12 @@
       color: #2c3f35;
       font-weight: 600;
     }
+    .upload-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
     .drop-action {
       border: 0;
       background: #3a6f61;
@@ -199,6 +212,103 @@
       color: var(--muted);
       min-height: 18px;
       word-break: break-word;
+    }
+    .region-submit {
+      margin-top: 0;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      background: linear-gradient(120deg, #1f7a63, #2a8f75);
+    }
+    .resource-list {
+      display: grid;
+      gap: 8px;
+      max-height: 232px;
+      overflow: auto;
+      padding-right: 2px;
+    }
+    .resource-item {
+      border: 1px solid #dce8df;
+      border-radius: 10px;
+      background: #fbfdfb;
+      padding: 8px;
+      display: grid;
+      gap: 8px;
+    }
+    .resource-main {
+      display: grid;
+      gap: 3px;
+    }
+    .resource-title {
+      font-size: 13px;
+      color: #223b30;
+      font-weight: 600;
+      word-break: break-all;
+    }
+    .resource-meta {
+      font-size: 12px;
+      color: #5a6f63;
+      word-break: break-all;
+    }
+    .resource-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .resource-btn {
+      border: 1px solid #bfd6c7;
+      border-radius: 10px;
+      background: #f7fbf8;
+      color: #29463b;
+      font-size: 12px;
+      padding: 7px 11px;
+      cursor: pointer;
+      font-weight: 600;
+      transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+    }
+    .resource-btn.use-active {
+      background: #b94141;
+      border-color: #b94141;
+      color: #fff;
+    }
+    .resource-btn.delete {
+      background: #fff2f2;
+      border-color: #efcccc;
+      color: #8f3131;
+    }
+    .resource-empty {
+      border: 1px dashed #c9d9ce;
+      border-radius: 10px;
+      background: #f8fcf9;
+      color: var(--muted);
+      font-size: 12px;
+      padding: 9px 10px;
+    }
+    .asset-note {
+      font-size: 12px;
+      color: var(--muted);
+      min-height: 18px;
+    }
+    .section-title {
+      margin: 0;
+      font-size: 15px;
+      color: #244136;
+    }
+    .canvas-config-layout {
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      gap: 10px;
+      align-items: start;
+    }
+    .canvas-pane,
+    .param-pane {
+      border: 1px solid #d8e7dd;
+      border-radius: 12px;
+      background: #fbfefc;
+      padding: 10px;
+      display: grid;
+      gap: 10px;
+      align-content: start;
     }
     .preview-grid {
       display: grid;
@@ -448,8 +558,9 @@
       .shell { grid-template-columns: 1fr; }
       .status-line { grid-template-columns: 1fr 1fr; }
       .row2 { grid-template-columns: 1fr; }
-      .asset-grid { grid-template-columns: 1fr; }
-      .drop-grid { grid-template-columns: 1fr; }
+      .region-grid { grid-template-columns: 1fr; }
+      .asset-zone-grid { grid-template-columns: 1fr; }
+      .canvas-config-layout { grid-template-columns: 1fr; }
       .preview-grid { grid-template-columns: 1fr; }
       .canvas-wrap { min-height: 220px; }
       #visualCanvas, #templateCanvas { max-height: 56vh; }
@@ -478,48 +589,69 @@
     <section class="panel">
       <h2>新建任务</h2>
       <div class="tabs">
-        <button id="tabVisual" class="tab-btn active" type="button">单图示例框</button>
-        <button id="tabTemplate" class="tab-btn" type="button">模板贴图批量</button>
+        <button id="tabTemplate" class="tab-btn active" type="button">模板贴图批量</button>
         <button id="tabText" class="tab-btn" type="button">文本提示批量</button>
+        <button id="tabVisual" class="tab-btn" type="button">单图示例框</button>
         <button id="tabPoints" class="tab-btn" type="button">点提示批量</button>
       </div>
-      <div class="dataset-box">
-        <h3>数据资产（可复用）</h3>
-        <label>数据集 ZIP
-          <input id="datasetZipInput" type="file" accept=".zip,application/zip" />
-        </label>
-        <button id="uploadDatasetBtn" class="submit-btn" type="button" style="margin-top:0;">上传并解压</button>
-        <input id="uploadedImageDir" type="hidden" />
-        <div class="asset-grid">
-          <div class="asset-card">
-            <h3>数据集</h3>
-            <select id="datasetSelect"></select>
-            <div class="asset-actions">
-              <button id="refreshStorageBtn" class="asset-btn" type="button">刷新</button>
-              <button id="useDatasetBtn" class="asset-btn" type="button">使用</button>
-              <button id="deleteDatasetBtn" class="asset-btn" type="button">删除</button>
-            </div>
-            <div id="datasetInfo" class="asset-note">请选择一个数据集作为任务输入。</div>
+      <div class="task-layout">
+        <section class="task-region">
+          <div class="region-head">
+            <h3>第一大区域：数据集区域</h3>
+            <button id="refreshStorageBtn" class="drop-action" type="button">刷新列表</button>
           </div>
-          <div class="asset-card">
-            <h3>示例图 / 扣图</h3>
-            <label>示例图资产
-              <select id="referenceAssetSelect"></select>
-            </label>
-            <label>扣图资产
-              <select id="templateAssetSelect"></select>
-            </label>
-            <div class="asset-actions">
-              <button id="deleteReferenceAssetBtn" class="asset-btn" type="button">删示例图</button>
-              <button id="deleteTemplateAssetBtn" class="asset-btn" type="button">删扣图</button>
+          <p class="region-desc">支持拖拽 ZIP 上传；已上传数据集以列表展示。每个数据集都可单独“使用/取消使用”和“删除”，同一任务可使用多个数据集。</p>
+          <div class="region-grid">
+            <div id="datasetDropZone" class="drop-zone">
+              <p class="drop-title">数据集 ZIP 拖拽上传区域</p>
+              <div class="upload-actions">
+                <button id="pickDatasetZipBtn" class="drop-action" type="button">选择 ZIP</button>
+                <button id="uploadDatasetBtn" class="submit-btn region-submit" type="button">上传并解压</button>
+              </div>
+              <input id="datasetZipInput" type="file" accept=".zip,application/zip" style="display:none;" />
+              <div id="datasetDropHint" class="drop-hint">拖拽 ZIP 到此区域，或点击“选择 ZIP”后再上传</div>
             </div>
-            <div id="assetInfo" class="asset-note">可直接使用历史上传的示例图/扣图。</div>
+            <div class="resource-panel">
+              <h4>已上传数据集列表</h4>
+              <div id="datasetList" class="resource-list"></div>
+            </div>
           </div>
-        </div>
-        <p class="hint">任务输出目录由系统自动管理；点击“使用”后，所选数据集将用于模板/文本/点位任务。</p>
+          <input id="uploadedImageDir" type="hidden" />
+          <div id="datasetInfo" class="asset-note">请在列表中点击“使用”选择数据集。</div>
+        </section>
+
+        <section class="task-region">
+          <div class="region-head">
+            <h3>第二大区域：示例图 / 扣图资源管理区域</h3>
+          </div>
+          <p class="region-desc">示例图和扣图均使用“上传区 + 已上传列表”形式管理。点击“使用”后按钮变为红色“取消使用”，再次点击可取消。</p>
+          <div class="asset-zone-grid">
+            <div class="upload-asset-panel">
+              <div id="referenceDropZone" class="drop-zone">
+                <p class="drop-title">示例图拖拽上传区域</p>
+                <button id="pickReferenceUploadBtn" class="drop-action" type="button">选择示例图</button>
+                <input id="referenceUploadInput" type="file" accept="image/*" style="display:none;" />
+                <div id="referenceDropHint" class="drop-hint">拖拽图片到此区域，上传后可在列表中“使用”</div>
+              </div>
+              <h4>示例图列表</h4>
+              <div id="referenceAssetList" class="resource-list"></div>
+            </div>
+            <div class="upload-asset-panel">
+              <div id="templateDropZone" class="drop-zone">
+                <p class="drop-title">扣图拖拽上传区域</p>
+                <button id="pickTemplateUploadBtn" class="drop-action" type="button">选择扣图</button>
+                <input id="templateUploadInput" type="file" accept="image/*" style="display:none;" />
+                <div id="templateDropHint" class="drop-hint">拖拽 PNG/JPG 到此区域，上传后可在列表中“使用”</div>
+              </div>
+              <h4>扣图列表</h4>
+              <div id="templateAssetList" class="resource-list"></div>
+            </div>
+          </div>
+          <div id="assetInfo" class="asset-note">可直接复用历史上传资源。</div>
+        </section>
       </div>
 
-      <form id="visualForm" class="form active">
+      <form id="visualForm" class="form">
         <label>上传图像
           <input name="image" id="visualImageInput" type="file" accept="image/*" required />
         </label>
@@ -551,72 +683,66 @@
         <div id="visualResult" class="hint"></div>
       </form>
 
-      <form id="templateForm" class="form">
+      <form id="templateForm" class="form active">
         <input name="reference_image" id="templateReferencePath" type="hidden" />
         <input name="template_image" id="templateImagePath" type="hidden" />
-        <div class="drop-grid">
-          <div id="referenceDropZone" class="drop-zone">
-            <p class="drop-title">示例图拖拽上传</p>
-            <button id="pickReferenceUploadBtn" class="drop-action" type="button">选择示例图</button>
-            <input id="referenceUploadInput" type="file" accept="image/*" style="display:none;" />
-            <div id="referenceDropHint" class="drop-hint">拖拽图片到此区域，上传后自动加载到画布</div>
+        <h3 class="section-title">第三大区域：画布与参数配置区域</h3>
+        <div class="canvas-config-layout">
+          <div class="canvas-pane">
+            <div class="preview-grid">
+              <div class="preview-card">
+                <span>示例图预览</span>
+                <img id="referencePreviewImg" class="preview-img" alt="reference preview" />
+                <div id="referencePreviewEmpty" class="preview-empty">尚未使用示例图</div>
+              </div>
+              <div class="preview-card">
+                <span>扣图预览</span>
+                <img id="templatePreviewImg" class="preview-img" alt="template preview" />
+                <div id="templatePreviewEmpty" class="preview-empty">尚未使用扣图</div>
+              </div>
+            </div>
+            <button id="clearTemplateBoxBtn" class="submit-btn" type="button" style="margin-top:0;background:#607065;">清除框选</button>
+            <p class="hint">若已“使用”扣图，将直接贴图；否则请先“使用”示例图并在画布中框选目标，系统先抠图再批量贴图。</p>
+            <div class="canvas-wrap">
+              <canvas id="templateCanvas"></canvas>
+            </div>
+            <div class="row2">
+              <label>示例框 x1,y1
+                <input id="templateBboxMin" type="text" value="-" readonly />
+              </label>
+              <label>示例框 x2,y2
+                <input id="templateBboxMax" type="text" value="-" readonly />
+              </label>
+            </div>
           </div>
-          <div id="templateDropZone" class="drop-zone">
-            <p class="drop-title">已有扣图拖拽上传</p>
-            <button id="pickTemplateUploadBtn" class="drop-action" type="button">选择扣图</button>
-            <input id="templateUploadInput" type="file" accept="image/*" style="display:none;" />
-            <div id="templateDropHint" class="drop-hint">拖拽 PNG/JPG 到此区域，上传后自动填入扣图路径</div>
+
+          <div class="param-pane">
+            <div class="row2">
+              <label>贴图固定位置 paste_x
+                <input name="paste_x" type="number" value="8" />
+              </label>
+              <label>贴图固定位置 paste_y
+                <input name="paste_y" type="number" value="8" />
+              </label>
+            </div>
+            <div class="row2">
+              <label>conf
+                <input name="conf" type="number" min="0" max="1" step="0.01" value="0.25" />
+              </label>
+              <label>标签名（写入 XML/JSON）
+                <input name="prompt_label" value="object" />
+              </label>
+            </div>
+            <label>贴图实例过滤 IoU（建议 0.5~0.8）
+              <input name="paste_filter_iou" type="number" min="0" max="1" step="0.01" value="0.60" />
+            </label>
+            <label class="check-row"><input name="recursive" type="checkbox" />递归扫描子目录</label>
+            <label class="check-row"><input name="save_visualization" type="checkbox" />保存贴图预览图</label>
+            <label class="check-row"><input name="save_result_visualization" type="checkbox" />保存预测结果图像</label>
+            <label class="check-row"><input name="exclude_paste_instance" type="checkbox" checked />自动过滤贴图本体实例</label>
+            <button class="submit-btn" type="submit">启动模板贴图批量任务</button>
           </div>
         </div>
-        <div class="preview-grid">
-          <div class="preview-card">
-            <span>示例图预览</span>
-            <img id="referencePreviewImg" class="preview-img" alt="reference preview" />
-            <div id="referencePreviewEmpty" class="preview-empty">尚未上传示例图</div>
-          </div>
-          <div class="preview-card">
-            <span>扣图预览</span>
-            <img id="templatePreviewImg" class="preview-img" alt="template preview" />
-            <div id="templatePreviewEmpty" class="preview-empty">尚未上传扣图</div>
-          </div>
-        </div>
-        <button id="clearTemplateBoxBtn" class="submit-btn" type="button" style="margin-top:0;background:#607065;">清除框选</button>
-        <p class="hint">若已选择“扣图资产”，将直接贴图；否则请先在上方选择/上传示例图（自动加载）并在画布中框选目标，系统会先抠图再批量贴图。</p>
-        <div class="canvas-wrap">
-          <canvas id="templateCanvas"></canvas>
-        </div>
-        <div class="row2">
-          <label>示例框 x1,y1
-            <input id="templateBboxMin" type="text" value="-" readonly />
-          </label>
-          <label>示例框 x2,y2
-            <input id="templateBboxMax" type="text" value="-" readonly />
-          </label>
-        </div>
-        <div class="row2">
-          <label>贴图固定位置 paste_x
-            <input name="paste_x" type="number" value="8" />
-          </label>
-          <label>贴图固定位置 paste_y
-            <input name="paste_y" type="number" value="8" />
-          </label>
-        </div>
-        <div class="row2">
-          <label>conf
-            <input name="conf" type="number" min="0" max="1" step="0.01" value="0.25" />
-          </label>
-          <label>标签名（写入 XML/JSON）
-            <input name="prompt_label" value="object" />
-          </label>
-        </div>
-        <label>贴图实例过滤 IoU（建议 0.5~0.8）
-          <input name="paste_filter_iou" type="number" min="0" max="1" step="0.01" value="0.60" />
-        </label>
-        <label class="check-row"><input name="recursive" type="checkbox" />递归扫描子目录</label>
-        <label class="check-row"><input name="save_visualization" type="checkbox" />保存贴图预览图</label>
-        <label class="check-row"><input name="save_result_visualization" type="checkbox" />保存预测结果图像</label>
-        <label class="check-row"><input name="exclude_paste_instance" type="checkbox" checked />自动过滤贴图本体实例</label>
-        <button class="submit-btn" type="submit">启动模板贴图批量任务</button>
       </form>
 
       <form id="textForm" class="form">
@@ -696,17 +822,17 @@
     const saveUserBtn = document.getElementById("saveUserBtn");
     const authUserInfo = document.getElementById("authUserInfo");
     const datasetZipInput = document.getElementById("datasetZipInput");
+    const datasetDropZone = document.getElementById("datasetDropZone");
+    const datasetDropHint = document.getElementById("datasetDropHint");
+    const pickDatasetZipBtn = document.getElementById("pickDatasetZipBtn");
     const uploadDatasetBtn = document.getElementById("uploadDatasetBtn");
     const uploadedImageDir = document.getElementById("uploadedImageDir");
-    const datasetSelect = document.getElementById("datasetSelect");
+    const datasetList = document.getElementById("datasetList");
     const refreshStorageBtn = document.getElementById("refreshStorageBtn");
-    const useDatasetBtn = document.getElementById("useDatasetBtn");
-    const deleteDatasetBtn = document.getElementById("deleteDatasetBtn");
     const datasetInfo = document.getElementById("datasetInfo");
-    const referenceAssetSelect = document.getElementById("referenceAssetSelect");
-    const templateAssetSelect = document.getElementById("templateAssetSelect");
-    const deleteReferenceAssetBtn = document.getElementById("deleteReferenceAssetBtn");
-    const deleteTemplateAssetBtn = document.getElementById("deleteTemplateAssetBtn");
+    const referenceAssetList = document.getElementById("referenceAssetList");
+    const templateAssetList = document.getElementById("templateAssetList");
+    const assetInfo = document.getElementById("assetInfo");
 
     const visualImageInput = document.getElementById("visualImageInput");
     const visualCanvas = document.getElementById("visualCanvas");
@@ -764,6 +890,10 @@
     let ws = null;
     let pollTimer = null;
     let selectedImageDir = "";
+    let selectedImageDirs = [];
+    let selectedReferenceAssetPath = "";
+    let selectedTemplateAssetPath = "";
+    let stagedDatasetZipFile = null;
     let selectedJobId = "";
     let downloadInProgress = false;
     let selectedJobEventId = -1;
@@ -773,7 +903,10 @@
     let referenceAssetItems = [];
     let templateAssetItems = [];
     const USER_STORAGE_KEY = "sam3_auth_user";
-    const DATASET_STORAGE_KEY = "sam3_selected_dataset";
+    const DATASET_STORAGE_KEY = "sam3_selected_datasets";
+    const LEGACY_DATASET_STORAGE_KEY = "sam3_selected_dataset";
+    const REFERENCE_ASSET_STORAGE_KEY = "sam3_selected_reference_asset";
+    const TEMPLATE_ASSET_STORAGE_KEY = "sam3_selected_template_asset";
 
     const now = () => new Date().toLocaleTimeString();
     const appendLog = (msg, cls = "") => {
@@ -810,19 +943,45 @@
       if (Number.isNaN(d.getTime())) return "-";
       return d.toLocaleString();
     };
-    const ensureSelectedImageDir = () => {
-      if (!selectedImageDir) throw new Error("请先在数据资产区选择并使用数据集");
-      return selectedImageDir;
+    const getSavedDatasetDirs = () => {
+      try {
+        const raw = localStorage.getItem(DATASET_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            return parsed.map((x) => String(x || "").trim()).filter(Boolean);
+          }
+        }
+      } catch (_) {}
+      const legacy = (localStorage.getItem(LEGACY_DATASET_STORAGE_KEY) || "").toString().trim();
+      return legacy ? [legacy] : [];
     };
-    const setSelectedImageDir = (imageDir, persist = true) => {
-      selectedImageDir = (imageDir || "").toString().trim();
-      uploadedImageDir.value = selectedImageDir;
-      datasetInfo.textContent = selectedImageDir
-        ? `当前任务数据集: ${selectedImageDir}`
-        : "请选择一个数据集作为任务输入。";
+    const ensureSelectedImageDirs = () => {
+      if (!selectedImageDirs.length) throw new Error("请先在数据集区域至少使用一个数据集");
+      return [...selectedImageDirs];
+    };
+    const setSelectedImageDirs = (imageDirs, persist = true) => {
+      const clean = Array.from(
+        new Set(
+          (Array.isArray(imageDirs) ? imageDirs : [])
+            .map((x) => (x || "").toString().trim())
+            .filter(Boolean)
+        )
+      );
+      selectedImageDirs = clean;
+      selectedImageDir = selectedImageDirs[0] || "";
+      uploadedImageDir.value = selectedImageDirs.join(",");
+      if (!selectedImageDirs.length) {
+        datasetInfo.textContent = "请在列表中点击“使用”选择数据集。";
+      } else if (selectedImageDirs.length === 1) {
+        datasetInfo.textContent = `当前任务数据集: ${selectedImageDirs[0]}`;
+      } else {
+        datasetInfo.textContent = `当前任务数据集(${selectedImageDirs.length}个): ${selectedImageDirs.join(" | ")}`;
+      }
       if (persist) {
-        if (selectedImageDir) localStorage.setItem(DATASET_STORAGE_KEY, selectedImageDir);
+        if (selectedImageDirs.length) localStorage.setItem(DATASET_STORAGE_KEY, JSON.stringify(selectedImageDirs));
         else localStorage.removeItem(DATASET_STORAGE_KEY);
+        localStorage.removeItem(LEGACY_DATASET_STORAGE_KEY);
       }
     };
     const currentSelectedJob = () => {
@@ -840,36 +999,170 @@
       downloadResultBtn.disabled = !canDownload;
       downloadResultBtn.textContent = "下载选中任务结果 ZIP";
     };
-    const fillSelect = (selectEl, items, valueKey, labelFn, emptyLabel) => {
-      const prev = selectEl.value;
-      selectEl.innerHTML = "";
-      if (!items.length) {
-        const op = document.createElement("option");
-        op.value = "";
-        op.textContent = emptyLabel;
-        selectEl.appendChild(op);
+    const renderEmptyResourceList = (container, text) => {
+      container.innerHTML = `<div class="resource-empty">${text}</div>`;
+    };
+    const updateAssetInfo = () => {
+      const refText = selectedReferenceAssetPath ? `示例图已使用: ${selectedReferenceAssetPath}` : "示例图未使用";
+      const tplText = selectedTemplateAssetPath ? `扣图已使用: ${selectedTemplateAssetPath}` : "扣图未使用";
+      assetInfo.textContent = `${refText} | ${tplText}`;
+    };
+    const renderDatasetList = () => {
+      if (!datasetItems.length) {
+        renderEmptyResourceList(datasetList, "暂无数据集");
         return;
       }
-      items.forEach((item) => {
-        const op = document.createElement("option");
-        op.value = item[valueKey] || "";
-        op.textContent = labelFn(item);
-        selectEl.appendChild(op);
+      datasetList.innerHTML = "";
+      datasetItems.forEach((item) => {
+        const dir = (item.image_dir || "").toString().trim();
+        const inUse = selectedImageDirs.includes(dir);
+        const row = document.createElement("div");
+        row.className = "resource-item";
+        row.innerHTML = `
+          <div class="resource-main">
+            <div class="resource-title">${item.dataset_id || "-"}</div>
+            <div class="resource-meta">${item.total_images || 0} 张 | ${fmtTime(item.uploaded_at)} | ${dir}</div>
+          </div>
+          <div class="resource-actions">
+            <button class="resource-btn ${inUse ? "use-active" : ""}" type="button">${inUse ? "取消使用" : "使用"}</button>
+            <button class="resource-btn delete" type="button">删除</button>
+          </div>
+        `;
+        const [useBtn, deleteBtn] = row.querySelectorAll("button");
+        useBtn.addEventListener("click", () => {
+          const next = inUse
+            ? selectedImageDirs.filter((x) => x !== dir)
+            : [...selectedImageDirs, dir];
+          setSelectedImageDirs(next, true);
+          renderDatasetList();
+        });
+        deleteBtn.addEventListener("click", async () => {
+          try {
+            ensureAuthUser();
+            if (!item.dataset_id) throw new Error("未找到对应数据集");
+            const ok = confirm(`确认删除数据集 ${item.dataset_id} 吗？`);
+            if (!ok) return;
+            const res = await fetch(`/api/storage/datasets/${encodeURIComponent(item.dataset_id)}`, {
+              method: "DELETE",
+              headers: buildAuthHeaders(),
+            });
+            if (!res.ok) throw new Error(await parseErrorDetail(res));
+            setSelectedImageDirs(selectedImageDirs.filter((x) => x !== dir), true);
+            await refreshStorageData();
+            appendLog(`已删除数据集: ${item.dataset_id}`, "ok");
+          } catch (err) {
+            appendLog(`删除失败: ${err.message}`, "err");
+          }
+        });
+        datasetList.appendChild(row);
       });
-      if (prev && items.some((x) => (x[valueKey] || "") === prev)) {
-        selectEl.value = prev;
+    };
+    const renderReferenceAssetList = () => {
+      if (!referenceAssetItems.length) {
+        renderEmptyResourceList(referenceAssetList, "暂无示例图");
+        return;
       }
+      referenceAssetList.innerHTML = "";
+      referenceAssetItems.forEach((item) => {
+        const path = (item.path || "").toString().trim();
+        const inUse = selectedReferenceAssetPath === path;
+        const row = document.createElement("div");
+        row.className = "resource-item";
+        row.innerHTML = `
+          <div class="resource-main">
+            <div class="resource-title">${item.filename || "-"}</div>
+            <div class="resource-meta">${fmtTime(item.uploaded_at)} | ${path}</div>
+          </div>
+          <div class="resource-actions">
+            <button class="resource-btn ${inUse ? "use-active" : ""}" type="button">${inUse ? "取消使用" : "使用"}</button>
+            <button class="resource-btn delete" type="button">删除</button>
+          </div>
+        `;
+        const [useBtn, deleteBtn] = row.querySelectorAll("button");
+        useBtn.addEventListener("click", async () => {
+          const next = inUse ? "" : path;
+          await setSelectedReferenceAsset(next, true, false);
+          renderReferenceAssetList();
+          updateAssetInfo();
+        });
+        deleteBtn.addEventListener("click", async () => {
+          try {
+            ensureAuthUser();
+            const ok = confirm("确认删除该示例图资产吗？");
+            if (!ok) return;
+            const url = new URL("/api/storage/assets", location.origin);
+            url.searchParams.set("path", path);
+            const res = await fetch(url.toString(), { method: "DELETE", headers: buildAuthHeaders() });
+            if (!res.ok) throw new Error(await parseErrorDetail(res));
+            if (selectedReferenceAssetPath === path) await setSelectedReferenceAsset("", true, true);
+            await refreshStorageData();
+            appendLog("示例图资产已删除", "ok");
+          } catch (err) {
+            appendLog(`删除失败: ${err.message}`, "err");
+          }
+        });
+        referenceAssetList.appendChild(row);
+      });
+    };
+    const renderTemplateAssetList = () => {
+      if (!templateAssetItems.length) {
+        renderEmptyResourceList(templateAssetList, "暂无扣图");
+        return;
+      }
+      templateAssetList.innerHTML = "";
+      templateAssetItems.forEach((item) => {
+        const path = (item.path || "").toString().trim();
+        const inUse = selectedTemplateAssetPath === path;
+        const row = document.createElement("div");
+        row.className = "resource-item";
+        row.innerHTML = `
+          <div class="resource-main">
+            <div class="resource-title">${item.filename || "-"}</div>
+            <div class="resource-meta">${fmtTime(item.uploaded_at)} | ${path}</div>
+          </div>
+          <div class="resource-actions">
+            <button class="resource-btn ${inUse ? "use-active" : ""}" type="button">${inUse ? "取消使用" : "使用"}</button>
+            <button class="resource-btn delete" type="button">删除</button>
+          </div>
+        `;
+        const [useBtn, deleteBtn] = row.querySelectorAll("button");
+        useBtn.addEventListener("click", async () => {
+          const next = inUse ? "" : path;
+          setSelectedTemplateAsset(next, true, false);
+          renderTemplateAssetList();
+          updateAssetInfo();
+        });
+        deleteBtn.addEventListener("click", async () => {
+          try {
+            ensureAuthUser();
+            const ok = confirm("确认删除该扣图资产吗？");
+            if (!ok) return;
+            const url = new URL("/api/storage/assets", location.origin);
+            url.searchParams.set("path", path);
+            const res = await fetch(url.toString(), { method: "DELETE", headers: buildAuthHeaders() });
+            if (!res.ok) throw new Error(await parseErrorDetail(res));
+            if (selectedTemplateAssetPath === path) setSelectedTemplateAsset("", true, true);
+            await refreshStorageData();
+            appendLog("扣图资产已删除", "ok");
+          } catch (err) {
+            appendLog(`删除失败: ${err.message}`, "err");
+          }
+        });
+        templateAssetList.appendChild(row);
+      });
     };
     const refreshStorageData = async () => {
       if (!getAuthUser()) {
-        fillSelect(datasetSelect, [], "image_dir", () => "", "无数据集");
-        fillSelect(referenceAssetSelect, [], "path", () => "", "无示例图资产");
-        fillSelect(templateAssetSelect, [], "path", () => "", "无扣图资产");
-        templateReferencePath.value = "";
-        templateImagePath.value = "";
-        clearTemplateReferenceCanvas();
-        setPreviewImage(templatePreviewImg, templatePreviewEmpty, null, "尚未上传扣图");
-        setSelectedImageDir("", false);
+        datasetItems = [];
+        referenceAssetItems = [];
+        templateAssetItems = [];
+        setSelectedImageDirs([], false);
+        await setSelectedReferenceAsset("", false, true);
+        setSelectedTemplateAsset("", false, true);
+        renderDatasetList();
+        renderReferenceAssetList();
+        renderTemplateAssetList();
+        updateAssetInfo();
         return;
       }
       const [dsRes, refRes, tplRes] = await Promise.all([
@@ -886,37 +1179,22 @@
       datasetItems = Array.isArray(datasets) ? datasets : [];
       referenceAssetItems = Array.isArray(refs) ? refs : [];
       templateAssetItems = Array.isArray(tpls) ? tpls : [];
-      fillSelect(
-        datasetSelect,
-        datasetItems,
-        "image_dir",
-        (x) => `${x.dataset_id} | ${x.total_images}张 | ${x.image_dir}`,
-        "无数据集"
-      );
-      fillSelect(
-        referenceAssetSelect,
-        referenceAssetItems,
-        "path",
-        (x) => `${x.filename} | ${fmtTime(x.uploaded_at)}`,
-        "无示例图资产"
-      );
-      fillSelect(
-        templateAssetSelect,
-        templateAssetItems,
-        "path",
-        (x) => `${x.filename} | ${fmtTime(x.uploaded_at)}`,
-        "无扣图资产"
-      );
 
-      const savedDataset = localStorage.getItem(DATASET_STORAGE_KEY) || "";
-      const hasSaved = datasetItems.some((x) => (x.image_dir || "") === savedDataset);
-      if (hasSaved) datasetSelect.value = savedDataset;
-      const chosen = datasetSelect.value || "";
-      setSelectedImageDir(chosen, false);
+      const availableDirs = new Set(datasetItems.map((x) => (x.image_dir || "").toString().trim()).filter(Boolean));
+      const savedDirs = getSavedDatasetDirs().filter((x) => availableDirs.has(x));
+      setSelectedImageDirs(savedDirs, false);
+      renderDatasetList();
 
-      await applyReferenceSelection(true);
-      templateImagePath.value = templateAssetSelect.value || "";
-      templateImagePath.dispatchEvent(new Event("change"));
+      const savedReference = (localStorage.getItem(REFERENCE_ASSET_STORAGE_KEY) || "").toString().trim();
+      const hasSavedReference = referenceAssetItems.some((x) => (x.path || "").toString().trim() === savedReference);
+      await setSelectedReferenceAsset(hasSavedReference ? savedReference : "", false, true);
+      renderReferenceAssetList();
+
+      const savedTemplate = (localStorage.getItem(TEMPLATE_ASSET_STORAGE_KEY) || "").toString().trim();
+      const hasSavedTemplate = templateAssetItems.some((x) => (x.path || "").toString().trim() === savedTemplate);
+      setSelectedTemplateAsset(hasSavedTemplate ? savedTemplate : "", false, true);
+      renderTemplateAssetList();
+      updateAssetInfo();
     };
     const refreshAuthInfo = async () => {
       const username = getAuthUser();
@@ -956,19 +1234,6 @@
     };
     pointsMode.addEventListener("change", updatePointsMode);
     updatePointsMode();
-    datasetSelect.addEventListener("change", () => {
-      const candidate = (datasetSelect.value || "").toString().trim();
-      datasetInfo.textContent = candidate
-        ? `待使用数据集: ${candidate}（点击“使用”生效）`
-        : "请选择一个数据集作为任务输入。";
-    });
-    referenceAssetSelect.addEventListener("change", async () => {
-      await applyReferenceSelection(false);
-    });
-    templateAssetSelect.addEventListener("change", () => {
-      templateImagePath.value = (templateAssetSelect.value || "").toString().trim();
-      templateImagePath.dispatchEvent(new Event("change"));
-    });
     refreshStorageBtn.addEventListener("click", async () => {
       try {
         ensureAuthUser();
@@ -978,73 +1243,30 @@
         appendLog(`刷新失败: ${err.message}`, "err");
       }
     });
-    useDatasetBtn.addEventListener("click", () => {
-      const dir = (datasetSelect.value || "").toString().trim();
-      if (!dir) {
-        appendLog("请先选择数据集", "warn");
+    pickDatasetZipBtn.addEventListener("click", () => datasetZipInput.click());
+    datasetZipInput.addEventListener("change", () => {
+      const file = datasetZipInput.files && datasetZipInput.files[0];
+      stagedDatasetZipFile = file || null;
+      datasetDropHint.textContent = file ? `已选择: ${file.name}` : "拖拽 ZIP 到此区域，或点击“选择 ZIP”后再上传";
+    });
+    const setDatasetDropState = (active) => datasetDropZone.classList.toggle("dragover", active);
+    datasetDropZone.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      setDatasetDropState(true);
+    });
+    datasetDropZone.addEventListener("dragleave", () => setDatasetDropState(false));
+    datasetDropZone.addEventListener("drop", (event) => {
+      event.preventDefault();
+      setDatasetDropState(false);
+      const files = event.dataTransfer && event.dataTransfer.files;
+      const file = files && files[0];
+      if (!file) return;
+      if (!file.name.toLowerCase().endsWith(".zip")) {
+        appendLog("仅支持 ZIP 文件上传", "warn");
         return;
       }
-      setSelectedImageDir(dir, true);
-      appendLog(`已选中数据集: ${dir}`, "ok");
-    });
-    deleteDatasetBtn.addEventListener("click", async () => {
-      try {
-        ensureAuthUser();
-        const dir = (datasetSelect.value || "").toString().trim();
-        if (!dir) throw new Error("请先选择要删除的数据集");
-        const item = datasetItems.find((x) => (x.image_dir || "") === dir);
-        if (!item || !item.dataset_id) throw new Error("未找到对应数据集");
-        const ok = confirm(`确认删除数据集 ${item.dataset_id} 吗？`);
-        if (!ok) return;
-        const res = await fetch(`/api/storage/datasets/${encodeURIComponent(item.dataset_id)}`, {
-          method: "DELETE",
-          headers: buildAuthHeaders(),
-        });
-        if (!res.ok) throw new Error(await parseErrorDetail(res));
-        if (selectedImageDir === dir) setSelectedImageDir("", true);
-        await refreshStorageData();
-        appendLog(`已删除数据集: ${item.dataset_id}`, "ok");
-      } catch (err) {
-        appendLog(`删除失败: ${err.message}`, "err");
-      }
-    });
-    deleteReferenceAssetBtn.addEventListener("click", async () => {
-      try {
-        ensureAuthUser();
-        const path = (referenceAssetSelect.value || "").toString().trim();
-        if (!path) throw new Error("请选择要删除的示例图资产");
-        const ok = confirm("确认删除该示例图资产吗？");
-        if (!ok) return;
-        const url = new URL("/api/storage/assets", location.origin);
-        url.searchParams.set("path", path);
-        const res = await fetch(url.toString(), { method: "DELETE", headers: buildAuthHeaders() });
-        if (!res.ok) throw new Error(await parseErrorDetail(res));
-        templateReferencePath.value = "";
-        clearTemplateReferenceCanvas();
-        await refreshStorageData();
-        appendLog("示例图资产已删除", "ok");
-      } catch (err) {
-        appendLog(`删除失败: ${err.message}`, "err");
-      }
-    });
-    deleteTemplateAssetBtn.addEventListener("click", async () => {
-      try {
-        ensureAuthUser();
-        const path = (templateAssetSelect.value || "").toString().trim();
-        if (!path) throw new Error("请选择要删除的扣图资产");
-        const ok = confirm("确认删除该扣图资产吗？");
-        if (!ok) return;
-        const url = new URL("/api/storage/assets", location.origin);
-        url.searchParams.set("path", path);
-        const res = await fetch(url.toString(), { method: "DELETE", headers: buildAuthHeaders() });
-        if (!res.ok) throw new Error(await parseErrorDetail(res));
-        templateImagePath.value = "";
-        setPreviewImage(templatePreviewImg, templatePreviewEmpty, null, "尚未上传扣图");
-        await refreshStorageData();
-        appendLog("扣图资产已删除", "ok");
-      } catch (err) {
-        appendLog(`删除失败: ${err.message}`, "err");
-      }
+      stagedDatasetZipFile = file;
+      datasetDropHint.textContent = `已拖拽: ${file.name}`;
     });
 
     const renderJob = (job) => {
@@ -1215,18 +1437,16 @@
       templateState.scaleX = img.naturalWidth / templateCanvas.width;
       templateState.scaleY = img.naturalHeight / templateCanvas.height;
       redrawTemplateCanvas();
-      setPreviewImage(referencePreviewImg, referencePreviewEmpty, blob, "尚未上传示例图");
+      setPreviewImage(referencePreviewImg, referencePreviewEmpty, blob, "尚未使用示例图");
       URL.revokeObjectURL(objectUrl);
     };
     const clearTemplateReferenceCanvas = () => {
       templateState.image = null;
       templateState.box = null;
       redrawTemplateCanvas();
-      setPreviewImage(referencePreviewImg, referencePreviewEmpty, null, "尚未上传示例图");
+      setPreviewImage(referencePreviewImg, referencePreviewEmpty, null, "尚未使用示例图");
     };
-    const applyReferenceSelection = async (silent = false) => {
-      const path = (referenceAssetSelect.value || "").toString().trim();
-      templateReferencePath.value = path;
+    const applyReferenceSelection = async (path, silent = false) => {
       if (!path) {
         clearTemplateReferenceCanvas();
         return;
@@ -1239,21 +1459,46 @@
         if (!silent) appendLog(`示例图自动加载失败: ${err.message}`, "err");
       }
     };
+    const setSelectedReferenceAsset = async (path, persist = true, silent = false) => {
+      const candidate = (path || "").toString().trim();
+      const exists = referenceAssetItems.some((x) => (x.path || "").toString().trim() === candidate);
+      selectedReferenceAssetPath = exists ? candidate : "";
+      templateReferencePath.value = selectedReferenceAssetPath;
+      if (persist) {
+        if (selectedReferenceAssetPath) localStorage.setItem(REFERENCE_ASSET_STORAGE_KEY, selectedReferenceAssetPath);
+        else localStorage.removeItem(REFERENCE_ASSET_STORAGE_KEY);
+      }
+      await applyReferenceSelection(selectedReferenceAssetPath, silent);
+    };
+    const setSelectedTemplateAsset = (path, persist = true, silent = false) => {
+      const candidate = (path || "").toString().trim();
+      const exists = templateAssetItems.some((x) => (x.path || "").toString().trim() === candidate);
+      selectedTemplateAssetPath = exists ? candidate : "";
+      templateImagePath.value = selectedTemplateAssetPath;
+      if (persist) {
+        if (selectedTemplateAssetPath) localStorage.setItem(TEMPLATE_ASSET_STORAGE_KEY, selectedTemplateAssetPath);
+        else localStorage.removeItem(TEMPLATE_ASSET_STORAGE_KEY);
+      }
+      templateImagePath.dispatchEvent(new Event("change"));
+      if (!silent && !selectedTemplateAssetPath) {
+        setPreviewImage(templatePreviewImg, templatePreviewEmpty, null, "尚未使用扣图");
+      }
+    };
 
     const uploadAndApplyTemplateAsset = async (file, kind) => {
       const info = await uploadImageAsset(file, kind === "reference" ? "template_reference" : "template_patch");
       await refreshStorageData();
       if (kind === "reference") {
-        referenceAssetSelect.value = info.path || referenceAssetSelect.value;
-        templateReferencePath.value = info.path || "";
+        await setSelectedReferenceAsset(info.path || "", true, true);
         referenceDropHint.textContent = `已上传: ${info.filename}`;
-        await loadTemplateReferenceIntoCanvas(info.path || "");
+        renderReferenceAssetList();
+        updateAssetInfo();
         appendLog("示例图上传并加载成功", "ok");
       } else {
-        templateAssetSelect.value = info.path || templateAssetSelect.value;
-        templateImagePath.value = info.path || "";
-        templateImagePath.dispatchEvent(new Event("change"));
+        setSelectedTemplateAsset(info.path || "", true, true);
         templateDropHint.textContent = `已上传: ${info.filename}`;
+        renderTemplateAssetList();
+        updateAssetInfo();
         appendLog("扣图上传成功", "ok");
       }
     };
@@ -1461,12 +1706,12 @@
       try {
         const path = (templateImagePath.value || "").toString().trim();
         if (!path) {
-          setPreviewImage(templatePreviewImg, templatePreviewEmpty, null, "尚未上传扣图");
+          setPreviewImage(templatePreviewImg, templatePreviewEmpty, null, "尚未使用扣图");
           return;
         }
         const baseDir = selectedImageDir || "";
         const blob = await fetchPreviewImageBlob(path, baseDir);
-        setPreviewImage(templatePreviewImg, templatePreviewEmpty, blob, "尚未上传扣图");
+        setPreviewImage(templatePreviewImg, templatePreviewEmpty, blob, "尚未使用扣图");
       } catch (_) {
         setPreviewImage(templatePreviewImg, templatePreviewEmpty, null, "扣图路径未找到");
       }
@@ -1522,10 +1767,9 @@
       e.preventDefault();
       try {
         const form = new FormData(templateForm);
-        const imageDir = ensureSelectedImageDir();
+        const imageDirs = ensureSelectedImageDirs();
         const templateImagePathVal = (form.get("template_image") || "").toString().trim();
-        const payload = {
-          image_dir: imageDir,
+        const payloadBase = {
           paste_x: Number(form.get("paste_x") || 8),
           paste_y: Number(form.get("paste_y") || 8),
           conf: Number(form.get("conf") || 0.25),
@@ -1538,7 +1782,7 @@
         };
 
         if (templateImagePathVal) {
-          payload.template_image = templateImagePathVal;
+          payloadBase.template_image = templateImagePathVal;
         } else {
           if (!templateState.image) throw new Error("请先选择/上传示例图，或选择已有扣图");
           if (!templateState.box) throw new Error("请先在画布框选示例目标，或填写已有扣图路径");
@@ -1547,15 +1791,19 @@
           const x2 = Math.round(templateState.box.x2 * templateState.scaleX);
           const y2 = Math.round(templateState.box.y2 * templateState.scaleY);
           if ((x2 - x1) < 2 || (y2 - y1) < 2) throw new Error("示例框太小，请重画");
-          payload.reference_image = (form.get("reference_image") || "").toString().trim();
-          if (!payload.reference_image) throw new Error("请先从资产区选择或上传示例图");
-          payload.example_bbox = [x1, y1, x2, y2];
+          payloadBase.reference_image = (form.get("reference_image") || "").toString().trim();
+          if (!payloadBase.reference_image) throw new Error("请先从资产区选择或上传示例图");
+          payloadBase.example_bbox = [x1, y1, x2, y2];
         }
 
-        appendLog("提交模板贴图批量任务...");
-        const result = await submitJson("/api/jobs/template_visual", payload);
-        appendLog(`模板贴图任务已创建: ${result.job_id}`, "ok");
-        openJobSocket(result.job_id);
+        appendLog(`提交模板贴图批量任务（数据集 ${imageDirs.length} 个）...`);
+        let latestJobId = "";
+        for (const imageDir of imageDirs) {
+          const result = await submitJson("/api/jobs/template_visual", { ...payloadBase, image_dir: imageDir });
+          latestJobId = result.job_id;
+          appendLog(`模板贴图任务已创建: ${result.job_id} | ${imageDir}`, "ok");
+        }
+        if (latestJobId) openJobSocket(latestJobId);
         refreshJobs();
       } catch (err) {
         appendLog(`提交失败: ${err.message}`, "err");
@@ -1566,21 +1814,25 @@
       e.preventDefault();
       try {
         const form = new FormData(textForm);
+        const imageDirs = ensureSelectedImageDirs();
         const promptRaw = (form.get("prompt") || "").toString().trim();
         const prompts = promptRaw.includes(",")
           ? promptRaw.split(",").map((x) => x.trim()).filter(Boolean)
           : promptRaw;
-        const payload = {
-          image_dir: ensureSelectedImageDir(),
+        const payloadBase = {
           prompt: prompts,
           conf: Number(form.get("conf") || 0.25),
           recursive: form.get("recursive") === "on",
           save_visualization: form.get("save_visualization") === "on",
         };
-        appendLog("提交文本任务...");
-        const result = await submitJson("/api/jobs/text", payload);
-        appendLog(`文本任务已创建: ${result.job_id}`, "ok");
-        openJobSocket(result.job_id);
+        appendLog(`提交文本任务（数据集 ${imageDirs.length} 个）...`);
+        let latestJobId = "";
+        for (const imageDir of imageDirs) {
+          const result = await submitJson("/api/jobs/text", { ...payloadBase, image_dir: imageDir });
+          latestJobId = result.job_id;
+          appendLog(`文本任务已创建: ${result.job_id} | ${imageDir}`, "ok");
+        }
+        if (latestJobId) openJobSocket(latestJobId);
         refreshJobs();
       } catch (err) {
         appendLog(`提交失败: ${err.message}`, "err");
@@ -1591,25 +1843,29 @@
       e.preventDefault();
       try {
         const form = new FormData(pointsForm);
+        const imageDirs = ensureSelectedImageDirs();
         const mode = form.get("points_source_mode");
-        const payload = {
-          image_dir: ensureSelectedImageDir(),
+        const payloadBase = {
           conf: Number(form.get("conf") || 0.25),
           recursive: form.get("recursive") === "on",
           save_visualization: form.get("save_visualization") === "on",
           allow_default_points: form.get("allow_default_points") === "on",
         };
         if (mode === "global") {
-          payload.global_points = JSON.parse((form.get("global_points") || "[]").toString());
+          payloadBase.global_points = JSON.parse((form.get("global_points") || "[]").toString());
         } else if (mode === "file") {
-          payload.points_file = (form.get("points_file") || "").toString().trim();
+          payloadBase.points_file = (form.get("points_file") || "").toString().trim();
         } else if (mode === "dir") {
-          payload.points_dir = (form.get("points_dir") || "").toString().trim();
+          payloadBase.points_dir = (form.get("points_dir") || "").toString().trim();
         }
-        appendLog("提交点位任务...");
-        const result = await submitJson("/api/jobs/points", payload);
-        appendLog(`点位任务已创建: ${result.job_id}`, "ok");
-        openJobSocket(result.job_id);
+        appendLog(`提交点位任务（数据集 ${imageDirs.length} 个）...`);
+        let latestJobId = "";
+        for (const imageDir of imageDirs) {
+          const result = await submitJson("/api/jobs/points", { ...payloadBase, image_dir: imageDir });
+          latestJobId = result.job_id;
+          appendLog(`点位任务已创建: ${result.job_id} | ${imageDir}`, "ok");
+        }
+        if (latestJobId) openJobSocket(latestJobId);
         refreshJobs();
       } catch (err) {
         appendLog(`提交失败: ${err.message}`, "err");
@@ -1746,7 +2002,7 @@
     uploadDatasetBtn.addEventListener("click", async () => {
       try {
         ensureAuthUser();
-        const file = datasetZipInput.files && datasetZipInput.files[0];
+        const file = stagedDatasetZipFile || (datasetZipInput.files && datasetZipInput.files[0]);
         if (!file) throw new Error("请先选择 zip 文件");
         const form = new FormData();
         form.set("dataset_zip", file, file.name);
@@ -1756,8 +2012,14 @@
         if (!res.ok) throw new Error(await parseErrorDetail(res));
         const data = await res.json();
         await refreshStorageData();
-        datasetSelect.value = data.image_dir || "";
-        setSelectedImageDir(data.image_dir || "", true);
+        const newDir = (data.image_dir || "").toString().trim();
+        if (newDir) {
+          setSelectedImageDirs([...selectedImageDirs, newDir], true);
+          renderDatasetList();
+        }
+        stagedDatasetZipFile = null;
+        datasetZipInput.value = "";
+        datasetDropHint.textContent = "拖拽 ZIP 到此区域，或点击“选择 ZIP”后再上传";
         appendLog(`上传完成: ${data.dataset_id}, 图像数 ${data.total_images}`, "ok");
       } catch (err) {
         appendLog(`上传失败: ${err.message}`, "err");
@@ -1795,9 +2057,10 @@
       }
     });
 
-    switchTab("visual");
+    switchTab("template");
     authUserInput.value = localStorage.getItem(USER_STORAGE_KEY) || "";
     refreshAuthInfo();
+    refreshStorageData().catch((err) => appendLog(`资产加载失败: ${err.message}`, "err"));
     visualCanvas.width = 1200;
     visualCanvas.height = 320;
     templateCanvas.width = 1200;
