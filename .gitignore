@@ -52,3 +52,4 @@ models/*.pt
 
 .cursor/
 .shared/
+.agent/
