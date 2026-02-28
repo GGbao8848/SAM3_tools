@@ -1,0 +1,799 @@
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from pathlib import Path
+from typing import Any, Callable
+
+import cv2
+import numpy as np
+
+from backend.schemas import PointPrompt, PointsBatchRequest, TemplateVisualBatchRequest, TextBatchRequest
+from sam3_api import SAM3SegmentationAPI
+
+DEFAULT_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
+
+
+def collect_images(image_dir: str | Path, recursive: bool, image_extensions: list[str] | None = None) -> list[Path]:
+    image_dir = Path(image_dir)
+    if not image_dir.exists():
+        raise FileNotFoundError(f"Image directory does not exist: {image_dir}")
+    if not image_dir.is_dir():
+        raise NotADirectoryError(f"Image directory is not a folder: {image_dir}")
+
+    exts = _normalize_extensions(image_extensions)
+    pattern = "**/*" if recursive else "*"
+
+    images: list[Path] = []
+    for path in image_dir.glob(pattern):
+        if path.is_file() and path.suffix.lower() in exts:
+            images.append(path)
+    images.sort()
+    return images
+
+
+def process_text_batch(
+    request: TextBatchRequest,
+    images: list[Path],
+    model_path: Path,
+    on_progress: Callable[..., None],
+    on_result: Callable[[dict[str, Any]], None],
+) -> None:
+    api = SAM3SegmentationAPI(
+        model_path=model_path,
+        output_dir=request.output_dir,
+        conf=request.conf,
+        half=request.half,
+        save_visualization=request.save_visualization,
+    )
+    prompts = [request.prompt] if isinstance(request.prompt, str) else list(request.prompt)
+    if not prompts:
+        raise ValueError("prompt must not be empty")
+    default_label = request.prompt_label or (prompts[0] if len(prompts) == 1 else "object")
+
+    total = len(images)
+    processed = skipped = failed = 0
+    for idx, image_path in enumerate(images, start=1):
+        try:
+            on_progress(
+                current_image=image_path.name,
+                processed_images=processed,
+                skipped_images=skipped,
+                failed_images=failed,
+                progress=((idx - 1) / total) * 100.0 if total else 0.0,
+                message=f"Running text prompt on {image_path.name}",
+            )
+            results = api.predict_by_text(source=image_path, text=prompts)
+            saved_items = api.save_annotations(
+                results=results,
+                source=image_path,
+                default_label=default_label,
+                output_stem=image_path.stem,
+                meta={"prompt_type": "text", "prompts": prompts},
+            )
+            for item in saved_items:
+                on_result(
+                    {
+                        "image_name": image_path.name,
+                        "image_path": str(image_path),
+                        "xml_path": str(item.xml_path),
+                        "json_path": str(item.json_path),
+                        "num_instances": item.num_instances,
+                        "prompt_type": "text",
+                    }
+                )
+            processed += 1
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            on_result(
+                {
+                    "image_name": image_path.name,
+                    "image_path": str(image_path),
+                    "error": str(exc),
+                    "prompt_type": "text",
+                }
+            )
+        finally:
+            on_progress(
+                current_image=image_path.name,
+                processed_images=processed,
+                skipped_images=skipped,
+                failed_images=failed,
+                progress=(idx / total) * 100.0 if total else 0.0,
+                message=f"Processed {idx}/{total} images",
+            )
+
+
+def process_points_batch(
+    request: PointsBatchRequest,
+    images: list[Path],
+    model_path: Path,
+    on_progress: Callable[..., None],
+    on_result: Callable[[dict[str, Any]], None],
+) -> None:
+    api = SAM3SegmentationAPI(
+        model_path=model_path,
+        output_dir=request.output_dir,
+        conf=request.conf,
+        half=request.half,
+        save_visualization=request.save_visualization,
+    )
+    points_resolver = PointsResolver.from_request(request)
+
+    total = len(images)
+    processed = skipped = failed = 0
+    for idx, image_path in enumerate(images, start=1):
+        try:
+            on_progress(
+                current_image=image_path.name,
+                processed_images=processed,
+                skipped_images=skipped,
+                failed_images=failed,
+                progress=((idx - 1) / total) * 100.0 if total else 0.0,
+                message=f"Running point prompt on {image_path.name}",
+            )
+            point_items = points_resolver.resolve(image_path)
+            if not point_items:
+                if request.allow_default_points:
+                    skipped += 1
+                    on_result(
+                        {
+                            "image_name": image_path.name,
+                            "image_path": str(image_path),
+                            "skipped": True,
+                            "reason": "No point prompts found for this image",
+                            "prompt_type": "points",
+                        }
+                    )
+                    continue
+                raise ValueError(f"No point prompts found for image: {image_path.name}")
+
+            grouped = _group_points_by_target(point_items)
+            for target_id, prompts in grouped.items():
+                points = [[p["x"], p["y"]] for p in prompts]
+                labels = [p["label"] for p in prompts]
+                results = api.predict_by_points(source=image_path, points=points, labels=labels)
+                output_stem = f"{image_path.stem}_target_{target_id}"
+                saved_items = api.save_annotations(
+                    results=results,
+                    source=image_path,
+                    default_label=f"target_{target_id}",
+                    output_stem=output_stem,
+                    meta={
+                        "prompt_type": "points",
+                        "target_id": target_id,
+                        "points": points,
+                        "labels": labels,
+                    },
+                )
+                for item in saved_items:
+                    on_result(
+                        {
+                            "image_name": image_path.name,
+                            "image_path": str(image_path),
+                            "target_id": target_id,
+                            "xml_path": str(item.xml_path),
+                            "json_path": str(item.json_path),
+                            "num_instances": item.num_instances,
+                            "prompt_type": "points",
+                        }
+                    )
+
+            processed += 1
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            on_result(
+                {
+                    "image_name": image_path.name,
+                    "image_path": str(image_path),
+                    "error": str(exc),
+                    "prompt_type": "points",
+                }
+            )
+        finally:
+            on_progress(
+                current_image=image_path.name,
+                processed_images=processed,
+                skipped_images=skipped,
+                failed_images=failed,
+                progress=(idx / total) * 100.0 if total else 0.0,
+                message=f"Processed {idx}/{total} images",
+            )
+
+
+def process_template_visual_batch(
+    request: TemplateVisualBatchRequest,
+    images: list[Path],
+    model_path: Path,
+    on_progress: Callable[..., None],
+    on_result: Callable[[dict[str, Any]], None],
+) -> None:
+    # Keep model-side save disabled in this mode; visualization outputs are controlled explicitly below.
+    api = SAM3SegmentationAPI(
+        model_path=model_path,
+        output_dir=request.output_dir,
+        conf=request.conf,
+        half=request.half,
+        save_visualization=False,
+    )
+    has_template_image = bool((request.template_image or "").strip())
+    if has_template_image:
+        template_path = _resolve_template_image(request.template_image or "", request.image_dir)
+        template_rgba, template_bbox = _load_template_rgba(template_path)
+        template_meta = {
+            "template_mode": "template_image",
+            "template_image": str(template_path),
+            "template_bbox_xyxy": template_bbox,
+        }
+    else:
+        reference_path = _resolve_reference_image(request.reference_image or "", request.image_dir)
+        example_bbox = [float(v) for v in (request.example_bbox or [])]
+        template_rgba, template_bbox = _extract_template_rgba(api, reference_path, example_bbox)
+        template_meta = {
+            "template_mode": "reference_bbox",
+            "reference_image": str(reference_path),
+            "reference_example_bbox_xyxy": example_bbox,
+            "template_bbox_xyxy": template_bbox,
+        }
+    default_label = request.prompt_label or "object"
+
+    pasted_preview_dir = Path(request.output_dir) / "_template_pasted_preview"
+    if request.save_visualization:
+        pasted_preview_dir.mkdir(parents=True, exist_ok=True)
+
+    prediction_preview_dir = Path(request.output_dir) / "_template_prediction_preview"
+
+    total = len(images)
+    processed = skipped = failed = 0
+    for idx, image_path in enumerate(images, start=1):
+        try:
+            on_progress(
+                current_image=image_path.name,
+                processed_images=processed,
+                skipped_images=skipped,
+                failed_images=failed,
+                progress=((idx - 1) / total) * 100.0 if total else 0.0,
+                message=f"Running template visual prompt on {image_path.name}",
+            )
+            image = cv2.imread(str(image_path))
+            if image is None:
+                raise ValueError(f"Failed to read image: {image_path}")
+
+            pasted_image, pasted_bbox = _paste_rgba(image, template_rgba, request.paste_x, request.paste_y)
+            results = api.predict_by_visual_example(source=pasted_image, bbox=pasted_bbox)
+            if not results:
+                raise ValueError("No instances found for this image")
+
+            result = results[0]
+            if request.exclude_paste_instance:
+                result = _filter_pasted_instance_from_result(result, pasted_bbox, request.paste_filter_iou)
+
+            num_instances = _result_instance_count(result)
+            if num_instances <= 0:
+                pasted_preview_path = None
+                if request.save_visualization:
+                    preview_path = pasted_preview_dir / f"{image_path.stem}_pasted{image_path.suffix}"
+                    cv2.imwrite(str(preview_path), pasted_image)
+                    pasted_preview_path = str(preview_path)
+
+                skipped += 1
+                payload = {
+                    "image_name": image_path.name,
+                    "image_path": str(image_path),
+                    "skipped": True,
+                    "reason": "No target predicted on this image",
+                    "prompt_type": "template_visual_paste",
+                }
+                if pasted_preview_path is not None:
+                    payload["pasted_preview_path"] = pasted_preview_path
+                on_result(payload)
+                continue
+
+            output_stem = image_path.stem
+            saved_items = api.save_annotations(
+                results=[result],
+                source=image_path,
+                default_label=default_label,
+                output_stem=output_stem,
+                meta={
+                    "prompt_type": "template_visual_paste",
+                    **template_meta,
+                    "pasted_bbox_xyxy": pasted_bbox,
+                    "paste_xy": [int(request.paste_x), int(request.paste_y)],
+                    "exclude_paste_instance": bool(request.exclude_paste_instance),
+                    "paste_filter_iou": float(request.paste_filter_iou),
+                },
+            )
+            pasted_preview_path = None
+            if request.save_visualization:
+                preview_path = pasted_preview_dir / f"{image_path.stem}_pasted{image_path.suffix}"
+                cv2.imwrite(str(preview_path), pasted_image)
+                pasted_preview_path = str(preview_path)
+
+            prediction_preview_path = None
+            if request.save_result_visualization:
+                prediction_preview_dir.mkdir(parents=True, exist_ok=True)
+                pred_path = prediction_preview_dir / image_path.name
+                pred_img = _render_prediction_preview(image.copy(), result)
+                cv2.imwrite(str(pred_path), pred_img)
+                prediction_preview_path = str(pred_path)
+
+            for item in saved_items:
+                payload = {
+                    "image_name": image_path.name,
+                    "image_path": str(image_path),
+                    "xml_path": str(item.xml_path),
+                    "json_path": str(item.json_path),
+                    "num_instances": item.num_instances,
+                    "prompt_type": "template_visual_paste",
+                }
+                if pasted_preview_path is not None:
+                    payload["pasted_preview_path"] = pasted_preview_path
+                if prediction_preview_path is not None:
+                    payload["prediction_preview_path"] = prediction_preview_path
+                on_result(
+                    payload
+                )
+            processed += 1
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            on_result(
+                {
+                    "image_name": image_path.name,
+                    "image_path": str(image_path),
+                    "error": str(exc),
+                    "prompt_type": "template_visual_paste",
+                }
+            )
+        finally:
+            on_progress(
+                current_image=image_path.name,
+                processed_images=processed,
+                skipped_images=skipped,
+                failed_images=failed,
+                progress=(idx / total) * 100.0 if total else 0.0,
+                message=f"Processed {idx}/{total} images",
+            )
+
+
+def _resolve_reference_image(reference_image: str | Path, image_dir: str | Path) -> Path:
+    ref = Path(reference_image).expanduser()
+    candidates = [ref]
+    if not ref.is_absolute():
+        candidates.append(Path(image_dir) / ref)
+    for candidate in candidates:
+        if candidate.exists() and candidate.is_file():
+            return candidate.resolve()
+    raise FileNotFoundError(f"reference image not found: {reference_image}")
+
+
+def _resolve_template_image(template_image: str | Path, image_dir: str | Path) -> Path:
+    template = Path(template_image).expanduser()
+    candidates = [template]
+    if not template.is_absolute():
+        candidates.append(Path(image_dir) / template)
+    for candidate in candidates:
+        if candidate.exists() and candidate.is_file():
+            return candidate.resolve()
+    raise FileNotFoundError(f"template image not found: {template_image}")
+
+
+def _load_template_rgba(template_path: Path) -> tuple[np.ndarray, list[int]]:
+    patch = cv2.imread(str(template_path), cv2.IMREAD_UNCHANGED)
+    if patch is None:
+        raise ValueError(f"Failed to read template image: {template_path}")
+
+    if patch.ndim == 2:
+        rgb = cv2.cvtColor(patch, cv2.COLOR_GRAY2BGR)
+        alpha = np.full((patch.shape[0], patch.shape[1], 1), 255, dtype=np.uint8)
+        rgba = np.concatenate([rgb, alpha], axis=2)
+    elif patch.ndim == 3 and patch.shape[2] == 4:
+        rgba = patch
+    elif patch.ndim == 3 and patch.shape[2] == 3:
+        alpha = np.full((patch.shape[0], patch.shape[1], 1), 255, dtype=np.uint8)
+        rgba = np.concatenate([patch, alpha], axis=2)
+    elif patch.ndim == 3 and patch.shape[2] == 1:
+        rgb = cv2.cvtColor(patch[:, :, 0], cv2.COLOR_GRAY2BGR)
+        alpha = np.full((patch.shape[0], patch.shape[1], 1), 255, dtype=np.uint8)
+        rgba = np.concatenate([rgb, alpha], axis=2)
+    else:
+        raise ValueError(f"Unsupported template image shape: {patch.shape}")
+
+    if rgba.dtype != np.uint8:
+        rgba = np.clip(rgba, 0, 255).astype(np.uint8)
+    h, w = rgba.shape[:2]
+    if h <= 0 or w <= 0:
+        raise ValueError(f"Invalid template image size: {template_path}")
+    return rgba, [0, 0, int(w), int(h)]
+
+
+def _to_numpy(data: Any) -> np.ndarray:
+    if data is None:
+        return np.zeros((0,), dtype=np.float32)
+    if hasattr(data, "detach"):
+        data = data.detach()
+    if hasattr(data, "cpu"):
+        data = data.cpu()
+    if hasattr(data, "numpy"):
+        return data.numpy()
+    return np.asarray(data)
+
+
+def _bbox_iou(a: list[float] | np.ndarray, b: list[float] | np.ndarray) -> float:
+    ax1, ay1, ax2, ay2 = [float(v) for v in a]
+    bx1, by1, bx2, by2 = [float(v) for v in b]
+    inter_x1 = max(ax1, bx1)
+    inter_y1 = max(ay1, by1)
+    inter_x2 = min(ax2, bx2)
+    inter_y2 = min(ay2, by2)
+    inter_w = max(0.0, inter_x2 - inter_x1)
+    inter_h = max(0.0, inter_y2 - inter_y1)
+    inter = inter_w * inter_h
+    area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+    area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+    union = area_a + area_b - inter
+    return (inter / union) if union > 0 else 0.0
+
+
+def _extract_template_rgba(
+    api: SAM3SegmentationAPI,
+    reference_path: Path,
+    example_bbox: list[float],
+) -> tuple[np.ndarray, list[int]]:
+    ref_image = cv2.imread(str(reference_path))
+    if ref_image is None:
+        raise ValueError(f"Failed to read reference image: {reference_path}")
+    h, w = ref_image.shape[:2]
+    x1, y1, x2, y2 = [int(round(v)) for v in example_bbox]
+    x1 = max(0, min(w - 1, x1))
+    y1 = max(0, min(h - 1, y1))
+    x2 = max(0, min(w - 1, x2))
+    y2 = max(0, min(h - 1, y2))
+    if x2 <= x1 or y2 <= y1:
+        raise ValueError(f"Invalid example bbox: {example_bbox}")
+
+    results = api.predict_by_bboxes(source=reference_path, bboxes=[x1, y1, x2, y2])
+    if not results:
+        raise ValueError("No result when extracting template with bbox prompt")
+    result = results[0]
+
+    boxes_xyxy = _to_numpy(getattr(getattr(result, "boxes", None), "xyxy", None))
+    confs = _to_numpy(getattr(getattr(result, "boxes", None), "conf", None))
+    masks_data = _to_numpy(getattr(getattr(result, "masks", None), "data", None))
+
+    if masks_data.ndim == 2:
+        masks_data = masks_data[None, ...]
+    if masks_data.ndim != 3 or masks_data.shape[0] == 0:
+        # Fallback: use rectangular template if mask is unavailable.
+        crop = ref_image[y1:y2, x1:x2]
+        alpha = np.ones((crop.shape[0], crop.shape[1]), dtype=np.uint8) * 255
+        rgba = np.dstack([crop, alpha])
+        return rgba, [x1, y1, x2, y2]
+
+    select_idx = 0
+    prompt_box = [x1, y1, x2, y2]
+    if boxes_xyxy.ndim == 2 and boxes_xyxy.shape[0] == masks_data.shape[0]:
+        ious = np.array([_bbox_iou(boxes_xyxy[i], prompt_box) for i in range(boxes_xyxy.shape[0])], dtype=np.float32)
+        if confs.ndim == 1 and confs.shape[0] == boxes_xyxy.shape[0]:
+            score = 0.85 * ious + 0.15 * confs.astype(np.float32)
+        else:
+            score = ious
+        select_idx = int(np.argmax(score))
+
+    mask = masks_data[select_idx] > 0.5
+    ys, xs = np.where(mask)
+    if ys.size == 0 or xs.size == 0:
+        crop = ref_image[y1:y2, x1:x2]
+        alpha = np.ones((crop.shape[0], crop.shape[1]), dtype=np.uint8) * 255
+        rgba = np.dstack([crop, alpha])
+        return rgba, [x1, y1, x2, y2]
+
+    tx1, ty1 = int(xs.min()), int(ys.min())
+    tx2, ty2 = int(xs.max()) + 1, int(ys.max()) + 1
+    crop_rgb = ref_image[ty1:ty2, tx1:tx2]
+    crop_mask = mask[ty1:ty2, tx1:tx2].astype(np.uint8) * 255
+    rgba = np.dstack([crop_rgb, crop_mask])
+    return rgba, [tx1, ty1, tx2, ty2]
+
+
+def _paste_rgba(image: np.ndarray, patch_rgba: np.ndarray, paste_x: int, paste_y: int) -> tuple[np.ndarray, list[int]]:
+    out = image.copy()
+    ih, iw = out.shape[:2]
+    ph, pw = patch_rgba.shape[:2]
+    x = int(round(paste_x))
+    y = int(round(paste_y))
+    x1 = max(0, x)
+    y1 = max(0, y)
+    x2 = min(iw, x + pw)
+    y2 = min(ih, y + ph)
+    if x2 <= x1 or y2 <= y1:
+        raise ValueError("Paste position is outside image")
+
+    px1 = x1 - x
+    py1 = y1 - y
+    px2 = px1 + (x2 - x1)
+    py2 = py1 + (y2 - y1)
+
+    patch = patch_rgba[py1:py2, px1:px2]
+    alpha = (patch[..., 3:4].astype(np.float32) / 255.0).clip(0.0, 1.0)
+    base_roi = out[y1:y2, x1:x2].astype(np.float32)
+    patch_rgb = patch[..., :3].astype(np.float32)
+    blended = patch_rgb * alpha + base_roi * (1.0 - alpha)
+    out[y1:y2, x1:x2] = blended.astype(np.uint8)
+    return out, [x1, y1, x2, y2]
+
+
+def _slice_like(data: Any, indices: list[int]) -> Any:
+    if data is None:
+        return None
+    try:
+        return data[indices]
+    except Exception:  # noqa: BLE001
+        arr = _to_numpy(data)
+        return arr[indices]
+
+
+def _empty_like(data: Any) -> Any:
+    if data is None:
+        return None
+    try:
+        return data[:0]
+    except Exception:  # noqa: BLE001
+        arr = _to_numpy(data)
+        return arr[:0]
+
+
+def _filter_pasted_instance_from_result(result: Any, pasted_bbox: list[int], iou_thres: float) -> Any:
+    boxes = getattr(result, "boxes", None)
+    masks = getattr(result, "masks", None)
+    xyxy = getattr(boxes, "xyxy", None)
+    conf = getattr(boxes, "conf", None)
+    cls = getattr(boxes, "cls", None)
+
+    xyxy_np = _to_numpy(xyxy)
+    if xyxy_np.ndim != 2 or xyxy_np.shape[0] == 0:
+        return result
+
+    keep_indices: list[int] = []
+    for idx, box in enumerate(xyxy_np):
+        cx = float(box[0] + box[2]) / 2.0
+        cy = float(box[1] + box[3]) / 2.0
+        center_inside = pasted_bbox[0] <= cx <= pasted_bbox[2] and pasted_bbox[1] <= cy <= pasted_bbox[3]
+        overlaps_paste = _bbox_iou(box, pasted_bbox) >= float(iou_thres)
+        if center_inside or overlaps_paste:
+            continue
+        keep_indices.append(idx)
+
+    if len(keep_indices) == xyxy_np.shape[0]:
+        return result
+
+    new_result = type("VisualPromptResult", (), {})()
+    new_result.path = getattr(result, "path", None)
+    new_result.orig_shape = getattr(result, "orig_shape", None)
+    new_result.names = getattr(result, "names", {})
+    new_result.boxes = type("BoxData", (), {})()
+    new_result.masks = type("MaskData", (), {"xy": []})()
+
+    if keep_indices:
+        new_result.boxes.xyxy = _slice_like(xyxy, keep_indices)
+        new_result.boxes.conf = _slice_like(conf, keep_indices)
+        new_result.boxes.cls = _slice_like(cls, keep_indices)
+        masks_xy = getattr(masks, "xy", None) if masks is not None else None
+        if masks_xy is not None:
+            new_result.masks.xy = [masks_xy[i] for i in keep_indices if i < len(masks_xy)]
+    else:
+        new_result.boxes.xyxy = _empty_like(xyxy)
+        new_result.boxes.conf = _empty_like(conf)
+        new_result.boxes.cls = _empty_like(cls)
+        new_result.masks.xy = []
+    return new_result
+
+
+def _index_color(i: int) -> tuple[int, int, int]:
+    palette = [
+        (34, 139, 230),
+        (46, 204, 113),
+        (255, 191, 0),
+        (231, 76, 60),
+        (155, 89, 182),
+        (26, 188, 156),
+        (241, 196, 15),
+        (52, 152, 219),
+    ]
+    return palette[i % len(palette)]
+
+
+def _render_prediction_preview(image: np.ndarray, result: Any) -> np.ndarray:
+    rendered = image.copy()
+    overlay = image.copy()
+
+    masks_xy = getattr(getattr(result, "masks", None), "xy", None) or []
+    for idx, contour in enumerate(masks_xy):
+        pts = np.asarray(contour, dtype=np.int32)
+        if pts.ndim == 2 and pts.shape[0] >= 3:
+            pts = pts.reshape(-1, 1, 2)
+            color = _index_color(idx)
+            cv2.fillPoly(overlay, [pts], color)
+            cv2.polylines(rendered, [pts], True, color, 2, lineType=cv2.LINE_AA)
+
+    rendered = cv2.addWeighted(overlay, 0.30, rendered, 0.70, 0)
+
+    xyxy = _to_numpy(getattr(getattr(result, "boxes", None), "xyxy", None))
+    conf = _to_numpy(getattr(getattr(result, "boxes", None), "conf", None))
+    if xyxy.ndim == 2:
+        for idx, box in enumerate(xyxy):
+            x1, y1, x2, y2 = [int(round(v)) for v in box[:4]]
+            color = _index_color(idx)
+            cv2.rectangle(rendered, (x1, y1), (x2, y2), color, 2, lineType=cv2.LINE_AA)
+            if conf.ndim == 1 and idx < conf.shape[0]:
+                text = f"{float(conf[idx]):.3f}"
+                cv2.putText(
+                    rendered,
+                    text,
+                    (x1, max(14, y1 - 6)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5,
+                    color,
+                    1,
+                    lineType=cv2.LINE_AA,
+                )
+    return rendered
+
+
+def _result_instance_count(result: Any) -> int:
+    xyxy = _to_numpy(getattr(getattr(result, "boxes", None), "xyxy", None))
+    if xyxy.ndim == 2:
+        return int(xyxy.shape[0])
+
+    masks_xy = getattr(getattr(result, "masks", None), "xy", None)
+    if masks_xy is None:
+        return 0
+    try:
+        return int(len(masks_xy))
+    except TypeError:
+        return 0
+
+
+def _normalize_extensions(image_extensions: list[str] | None) -> set[str]:
+    if not image_extensions:
+        return DEFAULT_IMAGE_EXTENSIONS
+    normalized = set()
+    for ext in image_extensions:
+        ext = ext.strip().lower()
+        if not ext:
+            continue
+        if not ext.startswith("."):
+            ext = f".{ext}"
+        normalized.add(ext)
+    return normalized or DEFAULT_IMAGE_EXTENSIONS
+
+
+def _group_points_by_target(point_items: list[dict[str, Any]]) -> dict[int, list[dict[str, Any]]]:
+    grouped: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for item in point_items:
+        target_id = int(item.get("target_id", 0))
+        grouped[target_id].append(item)
+    return grouped
+
+
+def _normalize_point_item(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, PointPrompt):
+        data = raw.model_dump() if hasattr(raw, "model_dump") else raw.dict()
+    elif isinstance(raw, dict):
+        if "x" in raw and "y" in raw:
+            data = raw
+        else:
+            raise ValueError(f"Invalid point item: {raw}")
+    elif isinstance(raw, (list, tuple)) and len(raw) >= 2:
+        data = {
+            "x": raw[0],
+            "y": raw[1],
+            "label": raw[2] if len(raw) >= 3 else 1,
+            "target_id": raw[3] if len(raw) >= 4 else 0,
+        }
+    else:
+        raise ValueError(f"Invalid point item: {raw}")
+
+    return {
+        "x": float(data["x"]),
+        "y": float(data["y"]),
+        "label": int(data.get("label", 1)),
+        "target_id": int(data.get("target_id", 0)),
+    }
+
+
+class PointsResolver:
+    def __init__(
+        self,
+        *,
+        global_points: list[dict[str, Any]] | None,
+        points_map: dict[str, list[dict[str, Any]]] | None,
+        default_points: list[dict[str, Any]] | None,
+    ) -> None:
+        self.global_points = global_points or []
+        self.points_map = points_map or {}
+        self.default_points = default_points or []
+
+    @classmethod
+    def from_request(cls, request: PointsBatchRequest) -> "PointsResolver":
+        global_points = None
+        if request.global_points:
+            global_points = [_normalize_point_item(p) for p in request.global_points]
+
+        points_map = {}
+        default_points = []
+
+        if request.points_file:
+            file_map, file_default = _load_points_file(Path(request.points_file))
+            points_map.update(file_map)
+            default_points.extend(file_default)
+
+        if request.points_dir:
+            dir_map = _load_points_dir(Path(request.points_dir))
+            points_map.update(dir_map)
+
+        return cls(global_points=global_points, points_map=points_map, default_points=default_points)
+
+    def resolve(self, image_path: Path) -> list[dict[str, Any]]:
+        if self.global_points:
+            return self.global_points
+
+        keys = [image_path.name, image_path.stem]
+        for key in keys:
+            if key in self.points_map:
+                return self.points_map[key]
+
+        if self.default_points:
+            return self.default_points
+        return []
+
+
+def _load_points_file(points_file: Path) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+    if not points_file.exists():
+        raise FileNotFoundError(f"points_file does not exist: {points_file}")
+    with open(points_file, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    points_map: dict[str, list[dict[str, Any]]] = {}
+    default_points: list[dict[str, Any]] = []
+
+    if isinstance(data, list):
+        default_points = [_normalize_point_item(item) for item in data]
+        return points_map, default_points
+
+    if not isinstance(data, dict):
+        raise ValueError("points_file JSON must be a dict or list")
+
+    images_section = data.get("images")
+    if isinstance(images_section, dict):
+        for key, value in images_section.items():
+            points_map[str(key)] = [_normalize_point_item(item) for item in value]
+    else:
+        for key, value in data.items():
+            if key == "default":
+                continue
+            if isinstance(value, list):
+                points_map[str(key)] = [_normalize_point_item(item) for item in value]
+
+    if "default" in data and isinstance(data["default"], list):
+        default_points = [_normalize_point_item(item) for item in data["default"]]
+
+    return points_map, default_points
+
+
+def _load_points_dir(points_dir: Path) -> dict[str, list[dict[str, Any]]]:
+    if not points_dir.exists():
+        raise FileNotFoundError(f"points_dir does not exist: {points_dir}")
+    if not points_dir.is_dir():
+        raise NotADirectoryError(f"points_dir is not a folder: {points_dir}")
+
+    mapping: dict[str, list[dict[str, Any]]] = {}
+    for json_file in sorted(points_dir.glob("*.json")):
+        with open(json_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, list):
+            raise ValueError(f"Per-image point json must be list: {json_file}")
+        normalized = [_normalize_point_item(item) for item in data]
+        mapping[json_file.stem] = normalized
+        mapping[json_file.name] = normalized
+    return mapping

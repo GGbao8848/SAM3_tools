@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class PointPrompt(BaseModel):
+    x: float
+    y: float
+    label: int = 1
+    target_id: int = 0
+
+
+class TextBatchRequest(BaseModel):
+    image_dir: str
+    output_dir: str | None = None
+    prompt: str | list[str]
+    conf: float = Field(default=0.25, ge=0.0, le=1.0)
+    half: bool = True
+    recursive: bool = False
+    save_visualization: bool = False
+    image_extensions: list[str] | None = None
+    prompt_label: str | None = None
+
+
+class PointsBatchRequest(BaseModel):
+    image_dir: str
+    output_dir: str | None = None
+    conf: float = Field(default=0.25, ge=0.0, le=1.0)
+    half: bool = True
+    recursive: bool = False
+    save_visualization: bool = False
+    image_extensions: list[str] | None = None
+    global_points: list[PointPrompt] | None = None
+    points_file: str | None = None
+    points_dir: str | None = None
+    allow_default_points: bool = True
+
+
+class TemplateVisualBatchRequest(BaseModel):
+    image_dir: str
+    output_dir: str | None = None
+    template_image: str | None = None
+    reference_image: str | None = None
+    example_bbox: list[float] | None = None
+    paste_x: int = 8
+    paste_y: int = 8
+    conf: float = Field(default=0.25, ge=0.0, le=1.0)
+    half: bool = True
+    recursive: bool = False
+    save_visualization: bool = False
+    save_result_visualization: bool = False
+    image_extensions: list[str] | None = None
+    prompt_label: str | None = None
+    exclude_paste_instance: bool = True
+    paste_filter_iou: float = Field(default=0.6, ge=0.0, le=1.0)
+
+
+class OneShotVisualResponse(BaseModel):
+    source_image: str
+    source_path: str
+    output_dir: str
+    example_bbox_xyxy: list[float]
+    num_instances: int
+    xml_path: str
+    json_path: str
+    annotations: list[dict[str, Any]] = Field(default_factory=list)
+    image_width: int = 0
+    image_height: int = 0
+
+
+class JobCreateResponse(BaseModel):
+    job_id: str
+    status: str
+
+
+class JobStateResponse(BaseModel):
+    job_id: str
+    job_type: str
+    owner: str
+    status: str
+    message: str
+    progress: float
+    total_images: int
+    processed_images: int
+    skipped_images: int
+    failed_images: int
+    current_image: str | None = None
+    output_dir: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    error: str | None = None
+    last_event_id: int = 0
+    results: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AuthInfoResponse(BaseModel):
+    username: str
+
+
+class DatasetUploadResponse(BaseModel):
+    dataset_id: str
+    image_dir: str
+    extracted_dir: str
+    total_images: int
+
+
+class UploadedImageResponse(BaseModel):
+    path: str
+    absolute_path: str
+    filename: str
+
+
+class StoredDatasetResponse(BaseModel):
+    dataset_id: str
+    image_dir: str
+    total_images: int
+    uploaded_at: datetime | None = None
+    has_source_zip: bool = False
+
+
+class StoredAssetResponse(BaseModel):
+    category: str
+    path: str
+    filename: str
+    uploaded_at: datetime | None = None

@@ -1,0 +1,16 @@
+{
+  "users": [
+    {
+      "username": "sk",
+      "token": "sk-token"
+    },
+    {
+      "username": "lsl",
+      "token": "lsl-token"
+    },
+    {
+      "username": "xsy",
+      "token": "xsy-token"
+    }
+  ]
+}

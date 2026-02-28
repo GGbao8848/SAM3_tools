@@ -1,0 +1,1077 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shutil
+import zipfile
+from datetime import datetime
+from pathlib import Path
+from threading import Lock
+from typing import Any
+from uuid import uuid4
+
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from fastapi.encoders import jsonable_encoder
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
+
+from backend.batch_runner import (
+    DEFAULT_IMAGE_EXTENSIONS,
+    collect_images,
+    process_points_batch,
+    process_template_visual_batch,
+    process_text_batch,
+)
+from backend.job_manager import JobManager
+from backend.schemas import (
+    AuthInfoResponse,
+    DatasetUploadResponse,
+    JobCreateResponse,
+    JobStateResponse,
+    OneShotVisualResponse,
+    PointsBatchRequest,
+    StoredAssetResponse,
+    StoredDatasetResponse,
+    TemplateVisualBatchRequest,
+    TextBatchRequest,
+    UploadedImageResponse,
+)
+from sam3_api import SAM3SegmentationAPI
+
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+FRONTEND_DIR = PROJECT_DIR / "frontend"
+MODEL_DIR = PROJECT_DIR / "models"
+DEFAULT_MODEL_PATH = MODEL_DIR / "sam3.pt"
+
+
+def _init_workspace_root() -> Path:
+    raw = os.getenv("SAM3_WORK_ROOT", "workspaces").strip() or "workspaces"
+    root = Path(raw).expanduser()
+    if not root.is_absolute():
+        root = (PROJECT_DIR / root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _init_auth_file() -> Path:
+    raw = os.getenv("SAM3_AUTH_FILE", "config/auth_users.json").strip() or "config/auth_users.json"
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = (PROJECT_DIR / path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        default = {
+            "users": [
+                {"username": "sk", "token": "sk-token"},
+                {"username": "lsl", "token": "lsl-token"},
+            ]
+        }
+        path.write_text(json.dumps(default, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+class AuthRegistry:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = Lock()
+        self._mtime_ns: int | None = None
+        self._user_to_token: dict[str, str] = {}
+        self._token_to_user: dict[str, str] = {}
+        self.reload_if_needed(force=True)
+
+    def _parse_users_payload(self, payload: Any) -> list[dict[str, str]]:
+        if isinstance(payload, dict) and isinstance(payload.get("users"), list):
+            users = payload.get("users") or []
+            parsed: list[dict[str, str]] = []
+            for item in users:
+                if not isinstance(item, dict):
+                    continue
+                username = str(item.get("username") or "").strip()
+                token = str(item.get("token") or "").strip()
+                if username and token:
+                    parsed.append({"username": username, "token": token})
+            return parsed
+
+        if isinstance(payload, dict):
+            parsed = []
+            for username, token in payload.items():
+                u = str(username).strip()
+                t = str(token).strip()
+                if u and t:
+                    parsed.append({"username": u, "token": t})
+            return parsed
+
+        return []
+
+    def _load_locked(self) -> None:
+        raw_text = self.path.read_text(encoding="utf-8")
+        payload = json.loads(raw_text)
+        users = self._parse_users_payload(payload)
+        if not users:
+            raise ValueError(f"No valid users in auth file: {self.path}")
+
+        user_to_token: dict[str, str] = {}
+        token_to_user: dict[str, str] = {}
+        for item in users:
+            username = item["username"]
+            token = item["token"]
+            user_to_token[username] = token
+            token_to_user[token] = username
+
+        self._user_to_token = user_to_token
+        self._token_to_user = token_to_user
+        self._mtime_ns = self.path.stat().st_mtime_ns
+
+    def reload_if_needed(self, force: bool = False) -> None:
+        with self._lock:
+            if not self.path.exists():
+                raise RuntimeError(f"Auth file not found: {self.path}")
+            current_mtime = self.path.stat().st_mtime_ns
+            if not force and self._mtime_ns == current_mtime:
+                return
+            self._load_locked()
+
+    def has_user(self, username: str) -> bool:
+        self.reload_if_needed()
+        return username in self._user_to_token
+
+    def resolve_token(self, token: str) -> str | None:
+        self.reload_if_needed()
+        return self._token_to_user.get(token)
+
+    def list_users(self) -> list[str]:
+        self.reload_if_needed()
+        return sorted(self._user_to_token.keys())
+
+
+WORKSPACE_ROOT = _init_workspace_root()
+AUTH_FILE_PATH = _init_auth_file()
+AUTH_REGISTRY = AuthRegistry(AUTH_FILE_PATH)
+
+app = FastAPI(title="SAM3 Batch Portal API", version="1.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+if FRONTEND_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+job_manager = JobManager()
+job_semaphore = asyncio.Semaphore(1)
+job_queue: asyncio.Queue[tuple[str, str, Any]] = asyncio.Queue()
+job_worker_task: asyncio.Task | None = None
+
+
+async def _job_worker_loop() -> None:
+    while True:
+        job_id, job_type, request = await job_queue.get()
+        try:
+            if job_type == "text":
+                await _run_text_job(job_id, request)
+            elif job_type == "points":
+                await _run_points_job(job_id, request)
+            elif job_type == "template_visual":
+                await _run_template_visual_job(job_id, request)
+            else:
+                job_manager.mark_failed(job_id, f"Unknown job_type: {job_type}")
+        except Exception as exc:  # noqa: BLE001
+            job_manager.mark_failed(job_id, str(exc))
+        finally:
+            job_queue.task_done()
+
+
+@app.on_event("startup")
+async def _startup_job_worker() -> None:
+    global job_worker_task
+    if job_worker_task is None or job_worker_task.done():
+        job_worker_task = asyncio.create_task(_job_worker_loop(), name="sam3-job-worker")
+
+
+@app.on_event("shutdown")
+async def _shutdown_job_worker() -> None:
+    global job_worker_task
+    if job_worker_task is None:
+        return
+    job_worker_task.cancel()
+    try:
+        await job_worker_task
+    except asyncio.CancelledError:
+        pass
+    job_worker_task = None
+
+
+def _parse_bearer_token(authorization: str | None, x_api_key: str | None = None) -> str | None:
+    if x_api_key and x_api_key.strip():
+        return x_api_key.strip()
+    if not authorization:
+        return None
+    auth = authorization.strip()
+    if not auth:
+        return None
+    if " " not in auth:
+        return auth
+    scheme, token = auth.split(" ", 1)
+    if scheme.lower() == "bearer" and token.strip():
+        return token.strip()
+    return None
+
+
+def _is_within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _safe_slug(text: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", text.strip())
+    slug = slug.strip("_")
+    return slug[:48] if slug else "dataset"
+
+
+def _user_root(username: str) -> Path:
+    root = (WORKSPACE_ROOT / username).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    for child in ("datasets", "outputs", "bundles", "tmp"):
+        (root / child).mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _resolve_user_path(
+    username: str,
+    raw_path: str,
+    *,
+    base_dir: Path | None = None,
+    must_exist: bool = False,
+    expect_dir: bool | None = None,
+    create_dir: bool = False,
+) -> Path:
+    text = str(raw_path or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Path must not be empty")
+
+    user_root = _user_root(username)
+    base = base_dir if base_dir is not None else user_root
+    in_path = Path(text).expanduser()
+    candidate = in_path if in_path.is_absolute() else (base / in_path)
+    resolved = candidate.resolve(strict=False)
+
+    if not _is_within(resolved, user_root):
+        raise HTTPException(status_code=403, detail=f"Path is outside user workspace: {text}")
+
+    if must_exist and not resolved.exists():
+        raise HTTPException(status_code=404, detail=f"Path not found: {text}")
+
+    if expect_dir is True and resolved.exists() and not resolved.is_dir():
+        raise HTTPException(status_code=400, detail=f"Expected folder path: {text}")
+    if expect_dir is False and resolved.exists() and not resolved.is_file():
+        raise HTTPException(status_code=400, detail=f"Expected file path: {text}")
+
+    if create_dir:
+        resolved.mkdir(parents=True, exist_ok=True)
+
+    return resolved
+
+
+def _resolve_optional_existing_file(username: str, raw_path: str | None, *, primary_base: Path | None = None) -> str | None:
+    text = str(raw_path or "").strip()
+    if not text:
+        return None
+
+    user_root = _user_root(username)
+    raw = Path(text).expanduser()
+    if raw.is_absolute():
+        resolved = raw.resolve(strict=False)
+        if not _is_within(resolved, user_root):
+            raise HTTPException(status_code=403, detail=f"Path is outside user workspace: {text}")
+        if not resolved.exists() or not resolved.is_file():
+            raise HTTPException(status_code=404, detail=f"File not found: {text}")
+        return str(resolved)
+
+    candidates: list[Path] = []
+    if primary_base is not None:
+        candidates.append((primary_base / raw).resolve(strict=False))
+    candidates.append((user_root / raw).resolve(strict=False))
+
+    for candidate in candidates:
+        if not _is_within(candidate, user_root):
+            continue
+        if candidate.exists() and candidate.is_file():
+            return str(candidate)
+
+    raise HTTPException(status_code=404, detail=f"File not found: {text}")
+
+
+def _resolve_optional_existing_dir(username: str, raw_path: str | None, *, primary_base: Path | None = None) -> str | None:
+    text = str(raw_path or "").strip()
+    if not text:
+        return None
+
+    user_root = _user_root(username)
+    raw = Path(text).expanduser()
+    if raw.is_absolute():
+        resolved = raw.resolve(strict=False)
+        if not _is_within(resolved, user_root):
+            raise HTTPException(status_code=403, detail=f"Path is outside user workspace: {text}")
+        if not resolved.exists() or not resolved.is_dir():
+            raise HTTPException(status_code=404, detail=f"Folder not found: {text}")
+        return str(resolved)
+
+    candidates: list[Path] = []
+    if primary_base is not None:
+        candidates.append((primary_base / raw).resolve(strict=False))
+    candidates.append((user_root / raw).resolve(strict=False))
+
+    for candidate in candidates:
+        if not _is_within(candidate, user_root):
+            continue
+        if candidate.exists() and candidate.is_dir():
+            return str(candidate)
+
+    raise HTTPException(status_code=404, detail=f"Folder not found: {text}")
+
+
+def _resolve_input_image_dir(username: str, raw_path: str) -> Path:
+    return _resolve_user_path(username, raw_path, must_exist=True, expect_dir=True)
+
+
+def _resolve_output_dir(username: str, raw_path: str | None, fallback_name: str) -> Path:
+    # Output directory is always system-managed to keep UX simple and consistent.
+    return _resolve_user_path(username, f"outputs/{fallback_name}", expect_dir=True, create_dir=True)
+
+
+def _reload_auth_or_raise() -> None:
+    try:
+        AUTH_REGISTRY.reload_if_needed()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"Failed to load auth config: {exc}") from exc
+
+
+def get_current_user(
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    x_auth_user: str | None = Header(default=None, alias="X-Auth-User"),
+) -> str:
+    _reload_auth_or_raise()
+
+    username_hint = str(x_auth_user or "").strip()
+    if username_hint:
+        if AUTH_REGISTRY.has_user(username_hint):
+            return username_hint
+        raise HTTPException(status_code=401, detail=f"Unknown user: {username_hint}")
+
+    token = _parse_bearer_token(authorization, x_api_key)
+    if not token:
+        raise HTTPException(status_code=401, detail="Missing auth user or API token")
+    username = AUTH_REGISTRY.resolve_token(token)
+    if not username:
+        raise HTTPException(status_code=401, detail="Invalid API token")
+    return username
+
+
+def _get_ws_user(websocket: WebSocket) -> str | None:
+    try:
+        AUTH_REGISTRY.reload_if_needed()
+    except Exception:
+        return None
+
+    username_hint = str(websocket.query_params.get("user") or "").strip()
+    if not username_hint:
+        username_hint = str(websocket.headers.get("x-auth-user") or "").strip()
+    if username_hint:
+        if AUTH_REGISTRY.has_user(username_hint):
+            return username_hint
+        return None
+
+    token = websocket.query_params.get("token")
+    if not token:
+        auth = websocket.headers.get("authorization")
+        token = _parse_bearer_token(auth)
+    if not token:
+        return None
+    return AUTH_REGISTRY.resolve_token(token)
+
+
+def _job_response(job_id: str, username: str) -> JobStateResponse:
+    job = job_manager.get_job(job_id, owner=username)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
+    return JobStateResponse(**job.to_dict())
+
+
+def _parse_bool_form(value: str | bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _normalize_text_request(username: str, request: TextBatchRequest) -> TextBatchRequest:
+    image_dir = _resolve_input_image_dir(username, request.image_dir)
+    output_dir = _resolve_output_dir(username, None, fallback_name=f"text_{uuid4().hex[:8]}")
+    request.image_dir = str(image_dir)
+    request.output_dir = str(output_dir)
+    return request
+
+
+def _normalize_points_request(username: str, request: PointsBatchRequest) -> PointsBatchRequest:
+    image_dir = _resolve_input_image_dir(username, request.image_dir)
+    output_dir = _resolve_output_dir(username, None, fallback_name=f"points_{uuid4().hex[:8]}")
+    request.image_dir = str(image_dir)
+    request.output_dir = str(output_dir)
+    request.points_file = _resolve_optional_existing_file(username, request.points_file, primary_base=image_dir)
+    request.points_dir = _resolve_optional_existing_dir(username, request.points_dir, primary_base=image_dir)
+    return request
+
+
+def _normalize_template_request(username: str, request: TemplateVisualBatchRequest) -> TemplateVisualBatchRequest:
+    image_dir = _resolve_input_image_dir(username, request.image_dir)
+    output_dir = _resolve_output_dir(username, None, fallback_name=f"template_{uuid4().hex[:8]}")
+    request.image_dir = str(image_dir)
+    request.output_dir = str(output_dir)
+    request.template_image = _resolve_optional_existing_file(username, request.template_image, primary_base=image_dir)
+    request.reference_image = _resolve_optional_existing_file(username, request.reference_image, primary_base=image_dir)
+    return request
+
+
+async def _run_text_job(job_id: str, request: TextBatchRequest) -> None:
+    async with job_semaphore:
+        try:
+            images, used_recursive = await asyncio.to_thread(
+                _collect_images_with_fallback,
+                request.image_dir,
+                request.recursive,
+                request.image_extensions,
+            )
+            if not images:
+                raise ValueError("No images found in image_dir")
+
+            model_path = DEFAULT_MODEL_PATH
+            if not model_path.exists():
+                raise FileNotFoundError(f"Model not found: {model_path}. Put model at models/sam3.pt")
+
+            job_manager.mark_running(job_id, total_images=len(images))
+            if used_recursive and not request.recursive:
+                request.recursive = True
+                job_manager.update_job(job_id, message="No top-level images found; switched to recursive scan")
+
+            def on_progress(**kwargs):
+                job_manager.update_job(job_id, **kwargs)
+
+            def on_result(item):
+                job_manager.add_result(job_id, item)
+
+            await asyncio.to_thread(process_text_batch, request, images, model_path, on_progress, on_result)
+            job = job_manager.get_job(job_id)
+            if job and job.failed_images:
+                message = f"Job completed with {job.failed_images} failed images"
+            else:
+                message = "Job completed"
+            job_manager.mark_completed(job_id, message=message)
+        except Exception as exc:  # noqa: BLE001
+            job_manager.mark_failed(job_id, str(exc))
+
+
+async def _run_points_job(job_id: str, request: PointsBatchRequest) -> None:
+    async with job_semaphore:
+        try:
+            images, used_recursive = await asyncio.to_thread(
+                _collect_images_with_fallback,
+                request.image_dir,
+                request.recursive,
+                request.image_extensions,
+            )
+            if not images:
+                raise ValueError("No images found in image_dir")
+
+            model_path = DEFAULT_MODEL_PATH
+            if not model_path.exists():
+                raise FileNotFoundError(f"Model not found: {model_path}. Put model at models/sam3.pt")
+
+            job_manager.mark_running(job_id, total_images=len(images))
+            if used_recursive and not request.recursive:
+                request.recursive = True
+                job_manager.update_job(job_id, message="No top-level images found; switched to recursive scan")
+
+            def on_progress(**kwargs):
+                job_manager.update_job(job_id, **kwargs)
+
+            def on_result(item):
+                job_manager.add_result(job_id, item)
+
+            await asyncio.to_thread(process_points_batch, request, images, model_path, on_progress, on_result)
+            job = job_manager.get_job(job_id)
+            if job and job.failed_images:
+                message = f"Job completed with {job.failed_images} failed images"
+            else:
+                message = "Job completed"
+            job_manager.mark_completed(job_id, message=message)
+        except Exception as exc:  # noqa: BLE001
+            job_manager.mark_failed(job_id, str(exc))
+
+
+async def _run_template_visual_job(job_id: str, request: TemplateVisualBatchRequest) -> None:
+    async with job_semaphore:
+        try:
+            images, used_recursive = await asyncio.to_thread(
+                _collect_images_with_fallback,
+                request.image_dir,
+                request.recursive,
+                request.image_extensions,
+            )
+            if not images:
+                raise ValueError("No images found in image_dir")
+
+            model_path = DEFAULT_MODEL_PATH
+            if not model_path.exists():
+                raise FileNotFoundError(f"Model not found: {model_path}. Put model at models/sam3.pt")
+
+            job_manager.mark_running(job_id, total_images=len(images))
+            if used_recursive and not request.recursive:
+                request.recursive = True
+                job_manager.update_job(job_id, message="No top-level images found; switched to recursive scan")
+
+            def on_progress(**kwargs):
+                job_manager.update_job(job_id, **kwargs)
+
+            def on_result(item):
+                job_manager.add_result(job_id, item)
+
+            await asyncio.to_thread(process_template_visual_batch, request, images, model_path, on_progress, on_result)
+            job = job_manager.get_job(job_id)
+            if job and job.failed_images:
+                message = f"Job completed with {job.failed_images} failed images"
+            else:
+                message = "Job completed"
+            job_manager.mark_completed(job_id, message=message)
+        except Exception as exc:  # noqa: BLE001
+            job_manager.mark_failed(job_id, str(exc))
+
+
+def _extract_zip_safely(zip_path: Path, extract_dir: Path) -> None:
+    extract_root = extract_dir.resolve(strict=False)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            member = Path(info.filename)
+            if info.is_dir():
+                continue
+            if member.is_absolute() or ".." in member.parts:
+                raise ValueError(f"Unsafe zip entry: {info.filename}")
+
+            target = (extract_root / member).resolve(strict=False)
+            if not _is_within(target, extract_root):
+                raise ValueError(f"Unsafe zip entry: {info.filename}")
+
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+
+
+def _zip_directory(source_dir: Path, bundle_path: Path) -> int:
+    source = source_dir.resolve(strict=False)
+    bundle_path.parent.mkdir(parents=True, exist_ok=True)
+    file_count = 0
+    with zipfile.ZipFile(bundle_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(source.rglob("*")):
+            if not path.is_file():
+                continue
+            arcname = path.relative_to(source)
+            zf.write(path, arcname=str(arcname))
+            file_count += 1
+    return file_count
+
+
+def _relative_user_path(username: str, path: Path) -> str:
+    user_root = _user_root(username)
+    resolved = path.resolve(strict=False)
+    if not _is_within(resolved, user_root):
+        raise HTTPException(status_code=403, detail="Path is outside user workspace")
+    return str(resolved.relative_to(user_root))
+
+
+def _safe_remove_file(path: Path) -> None:
+    try:
+        if path.exists() and path.is_file():
+            path.unlink()
+    except Exception:
+        return
+
+
+def _collect_images_with_fallback(
+    image_dir: str | Path,
+    recursive: bool,
+    image_extensions: list[str] | None,
+) -> tuple[list[Path], bool]:
+    images = collect_images(image_dir, recursive, image_extensions)
+    used_recursive = bool(recursive)
+    if not images and not recursive:
+        images = collect_images(image_dir, True, image_extensions)
+        used_recursive = True
+    return images, used_recursive
+
+
+def _pick_default_uploaded_image_dir(extract_dir: Path) -> Path:
+    # Prefer top-level files. If zip wraps everything in one folder, return that child folder.
+    top_level_images = collect_images(extract_dir, False, None)
+    if top_level_images:
+        return extract_dir
+
+    child_dirs = sorted([p for p in extract_dir.iterdir() if p.is_dir()])
+    if len(child_dirs) == 1 and collect_images(child_dirs[0], True, None):
+        return child_dirs[0]
+    return extract_dir
+
+
+def _mtime_to_datetime(path: Path) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime)
+    except Exception:
+        return None
+
+
+def _is_safe_resource_name(name: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9_.-]+", name))
+
+
+def _list_user_datasets(username: str) -> list[StoredDatasetResponse]:
+    datasets_root = _resolve_user_path(username, "datasets", must_exist=True, expect_dir=True)
+    items: list[StoredDatasetResponse] = []
+    for dataset_dir in sorted([p for p in datasets_root.iterdir() if p.is_dir()], key=lambda p: p.stat().st_mtime, reverse=True):
+        files_dir = dataset_dir / "files"
+        if not files_dir.exists() or not files_dir.is_dir():
+            continue
+        try:
+            preferred_dir = _pick_default_uploaded_image_dir(files_dir)
+            total_images = len(collect_images(files_dir, True, None))
+            rel_image_dir = _relative_user_path(username, preferred_dir)
+        except Exception:
+            continue
+        items.append(
+            StoredDatasetResponse(
+                dataset_id=dataset_dir.name,
+                image_dir=rel_image_dir,
+                total_images=total_images,
+                uploaded_at=_mtime_to_datetime(dataset_dir),
+                has_source_zip=(dataset_dir / "source.zip").exists(),
+            )
+        )
+    return items
+
+
+def _list_user_assets(username: str, category: str | None = None) -> list[StoredAssetResponse]:
+    uploads_root = _resolve_user_path(username, "tmp/uploads", expect_dir=True, create_dir=True)
+    categories = [category] if category else ["template_reference", "template_patch"]
+    items: list[StoredAssetResponse] = []
+    for cat in categories:
+        cat_slug = _safe_slug(cat or "")
+        cat_dir = uploads_root / cat_slug
+        if not cat_dir.exists() or not cat_dir.is_dir():
+            continue
+        for file_path in sorted([p for p in cat_dir.iterdir() if p.is_file()], key=lambda p: p.stat().st_mtime, reverse=True):
+            if file_path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+                continue
+            items.append(
+                StoredAssetResponse(
+                    category=cat_slug,
+                    path=_relative_user_path(username, file_path),
+                    filename=file_path.name,
+                    uploaded_at=_mtime_to_datetime(file_path),
+                )
+            )
+    return items
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/api/auth/me", response_model=AuthInfoResponse)
+def auth_me(current_user: str = Depends(get_current_user)) -> AuthInfoResponse:
+    return AuthInfoResponse(username=current_user)
+
+
+@app.get("/api/storage/datasets", response_model=list[StoredDatasetResponse])
+def list_storage_datasets(current_user: str = Depends(get_current_user)) -> list[StoredDatasetResponse]:
+    return _list_user_datasets(current_user)
+
+
+@app.delete("/api/storage/datasets/{dataset_id}")
+def delete_storage_dataset(dataset_id: str, current_user: str = Depends(get_current_user)) -> dict[str, str]:
+    dataset_name = str(dataset_id or "").strip()
+    if not _is_safe_resource_name(dataset_name):
+        raise HTTPException(status_code=400, detail=f"Invalid dataset_id: {dataset_id}")
+    dataset_dir = _resolve_user_path(current_user, f"datasets/{dataset_name}", must_exist=True, expect_dir=True)
+    shutil.rmtree(dataset_dir, ignore_errors=True)
+    return {"status": "ok", "dataset_id": dataset_name}
+
+
+@app.get("/api/storage/assets", response_model=list[StoredAssetResponse])
+def list_storage_assets(
+    category: str | None = None,
+    current_user: str = Depends(get_current_user),
+) -> list[StoredAssetResponse]:
+    return _list_user_assets(current_user, category=category)
+
+
+@app.delete("/api/storage/assets")
+def delete_storage_asset(path: str, current_user: str = Depends(get_current_user)) -> dict[str, str]:
+    uploads_root = _resolve_user_path(current_user, "tmp/uploads", expect_dir=True, create_dir=True)
+    target = _resolve_user_path(current_user, path, must_exist=True, expect_dir=False)
+    if not _is_within(target, uploads_root):
+        raise HTTPException(status_code=403, detail="Only uploaded assets in tmp/uploads can be deleted")
+    if target.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"unsupported image extension: {target.suffix.lower()}")
+    _safe_remove_file(target)
+    return {"status": "ok", "path": path}
+
+
+@app.post("/api/datasets/upload_zip", response_model=DatasetUploadResponse)
+async def upload_dataset_zip(
+    dataset_zip: UploadFile = File(...),
+    dataset_name: str | None = Form(None),
+    current_user: str = Depends(get_current_user),
+) -> DatasetUploadResponse:
+    filename = dataset_zip.filename or "dataset.zip"
+    if Path(filename).suffix.lower() != ".zip":
+        raise HTTPException(status_code=400, detail="Only .zip files are supported")
+
+    user_root = _user_root(current_user)
+    prefix = _safe_slug(dataset_name or Path(filename).stem)
+    dataset_id = f"{prefix}_{uuid4().hex[:8]}"
+    dataset_root = (user_root / "datasets" / dataset_id).resolve()
+    extract_dir = dataset_root / "files"
+    zip_path = dataset_root / "source.zip"
+
+    extract_dir.mkdir(parents=True, exist_ok=True)
+
+    with open(zip_path, "wb") as f:
+        while True:
+            chunk = await dataset_zip.read(1024 * 1024)
+            if not chunk:
+                break
+            f.write(chunk)
+
+    try:
+        await asyncio.to_thread(_extract_zip_safely, zip_path, extract_dir)
+        images = await asyncio.to_thread(collect_images, extract_dir, True, None)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"Zip extraction failed: {exc}") from exc
+
+    if not images:
+        raise HTTPException(status_code=400, detail="No supported images found in uploaded zip")
+
+    preferred_dir = await asyncio.to_thread(_pick_default_uploaded_image_dir, extract_dir)
+    rel_image_dir = _relative_user_path(current_user, preferred_dir)
+    return DatasetUploadResponse(
+        dataset_id=dataset_id,
+        image_dir=rel_image_dir,
+        extracted_dir=str(extract_dir),
+        total_images=len(images),
+    )
+
+
+@app.post("/api/files/upload_image", response_model=UploadedImageResponse)
+async def upload_image_file(
+    image: UploadFile = File(...),
+    category: str = Form("generic"),
+    current_user: str = Depends(get_current_user),
+) -> UploadedImageResponse:
+    filename = image.filename or "upload.png"
+    suffix = Path(filename).suffix.lower()
+    if suffix not in DEFAULT_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"Unsupported image extension: {suffix}")
+
+    category_slug = _safe_slug(category or "generic")
+    upload_dir = _resolve_user_path(current_user, f"tmp/uploads/{category_slug}", expect_dir=True, create_dir=True)
+    stem = _safe_slug(Path(filename).stem or "upload")
+    saved_name = f"{stem}_{uuid4().hex[:8]}{suffix}"
+    target = upload_dir / saved_name
+
+    with open(target, "wb") as f:
+        while True:
+            chunk = await image.read(1024 * 1024)
+            if not chunk:
+                break
+            f.write(chunk)
+
+    return UploadedImageResponse(
+        path=_relative_user_path(current_user, target),
+        absolute_path=str(target),
+        filename=saved_name,
+    )
+
+
+@app.post("/api/jobs/text", response_model=JobCreateResponse)
+async def create_text_job(request: TextBatchRequest, current_user: str = Depends(get_current_user)) -> JobCreateResponse:
+    request = _normalize_text_request(current_user, request)
+    job = job_manager.create_job(job_type="text", output_dir=request.output_dir, owner=current_user)
+    await job_queue.put((job.job_id, "text", request))
+    job_manager.update_job(job.job_id, message=f"Job queued (position: {job_queue.qsize()})")
+    return JobCreateResponse(job_id=job.job_id, status=job.status)
+
+
+@app.post("/api/jobs/points", response_model=JobCreateResponse)
+async def create_points_job(request: PointsBatchRequest, current_user: str = Depends(get_current_user)) -> JobCreateResponse:
+    if not request.global_points and not request.points_file and not request.points_dir:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide one of: global_points, points_file, points_dir",
+        )
+    request = _normalize_points_request(current_user, request)
+    job = job_manager.create_job(job_type="points", output_dir=request.output_dir, owner=current_user)
+    await job_queue.put((job.job_id, "points", request))
+    job_manager.update_job(job.job_id, message=f"Job queued (position: {job_queue.qsize()})")
+    return JobCreateResponse(job_id=job.job_id, status=job.status)
+
+
+@app.post("/api/jobs/template_visual", response_model=JobCreateResponse)
+async def create_template_visual_job(
+    request: TemplateVisualBatchRequest,
+    current_user: str = Depends(get_current_user),
+) -> JobCreateResponse:
+    has_template_image = bool((request.template_image or "").strip())
+    has_reference = bool((request.reference_image or "").strip())
+    has_bbox = request.example_bbox is not None
+
+    if not has_template_image:
+        if not has_reference or not has_bbox:
+            raise HTTPException(
+                status_code=400,
+                detail="Provide template_image, or provide both reference_image and example_bbox",
+            )
+        if len(request.example_bbox or []) != 4:
+            raise HTTPException(status_code=400, detail="example_bbox must contain 4 numbers: [x1, y1, x2, y2]")
+    elif has_bbox and len(request.example_bbox or []) != 4:
+        raise HTTPException(status_code=400, detail="example_bbox must contain 4 numbers: [x1, y1, x2, y2]")
+
+    if request.paste_filter_iou < 0.0 or request.paste_filter_iou > 1.0:
+        raise HTTPException(status_code=400, detail="paste_filter_iou must be in [0, 1]")
+
+    request = _normalize_template_request(current_user, request)
+    job = job_manager.create_job(job_type="template_visual", output_dir=request.output_dir, owner=current_user)
+    await job_queue.put((job.job_id, "template_visual", request))
+    job_manager.update_job(job.job_id, message=f"Job queued (position: {job_queue.qsize()})")
+    return JobCreateResponse(job_id=job.job_id, status=job.status)
+
+
+@app.post("/api/oneshot/visual", response_model=OneShotVisualResponse)
+async def oneshot_visual_prompt(
+    image: UploadFile = File(...),
+    x1: float = Form(...),
+    y1: float = Form(...),
+    x2: float = Form(...),
+    y2: float = Form(...),
+    output_dir: str | None = Form(None),
+    conf: float = Form(0.25),
+    half: str | bool = Form(True),
+    save_visualization: str | bool = Form(False),
+    prompt_label: str = Form("object"),
+    current_user: str = Depends(get_current_user),
+) -> OneShotVisualResponse:
+    model_path = DEFAULT_MODEL_PATH
+    if not model_path.exists():
+        raise HTTPException(status_code=500, detail=f"Model not found: {model_path}. Put model at models/sam3.pt")
+
+    suffix = Path(image.filename or "upload.png").suffix.lower()
+    if not suffix:
+        suffix = ".png"
+    if suffix not in DEFAULT_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"Unsupported image extension: {suffix}")
+
+    file_bytes = await image.read()
+    if not file_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded image is empty")
+
+    bbox = [float(min(x1, x2)), float(min(y1, y2)), float(max(x1, x2)), float(max(y1, y2))]
+    if bbox[2] - bbox[0] < 2 or bbox[3] - bbox[1] < 2:
+        raise HTTPException(status_code=400, detail="Bounding box is too small")
+    if not 0.0 <= conf <= 1.0:
+        raise HTTPException(status_code=400, detail="conf must be in [0, 1]")
+
+    target_output_dir = _resolve_output_dir(current_user, None, fallback_name=f"oneshot_{uuid4().hex[:8]}")
+    upload_dir = target_output_dir / "_uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+
+    file_stem = Path(image.filename or "upload").stem
+    unique_name = f"{file_stem}_{uuid4().hex[:8]}{suffix}"
+    source_path = upload_dir / unique_name
+    await asyncio.to_thread(source_path.write_bytes, file_bytes)
+
+    api = SAM3SegmentationAPI(
+        model_path=model_path,
+        output_dir=target_output_dir,
+        conf=float(conf),
+        half=_parse_bool_form(half),
+        save_visualization=_parse_bool_form(save_visualization),
+    )
+
+    def _run_visual_prompt() -> tuple[list, list, dict]:
+        results = api.predict_by_visual_example(source=source_path, bbox=bbox)
+        if not results:
+            raise ValueError("No instances found. Try lowering conf or drawing a tighter example box.")
+        saved_items = api.save_annotations(
+            results=results,
+            source=source_path,
+            default_label=prompt_label or "object",
+            output_stem=f"{Path(unique_name).stem}_visual",
+            meta={
+                "prompt_type": "visual_example_bbox",
+                "example_bbox_xyxy": bbox,
+            },
+        )
+        if not saved_items:
+            raise ValueError("Failed to save annotations")
+        with open(saved_items[0].json_path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+        return results, saved_items, payload
+
+    try:
+        _, saved_items, payload = await asyncio.to_thread(_run_visual_prompt)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    saved = saved_items[0]
+    image_info = payload.get("image", {})
+    annotations = payload.get("annotations", [])
+    return OneShotVisualResponse(
+        source_image=Path(source_path).name,
+        source_path=str(source_path),
+        output_dir=str(target_output_dir),
+        example_bbox_xyxy=bbox,
+        num_instances=len(annotations),
+        xml_path=str(saved.xml_path),
+        json_path=str(saved.json_path),
+        annotations=annotations,
+        image_width=int(image_info.get("width") or 0),
+        image_height=int(image_info.get("height") or 0),
+    )
+
+
+@app.get("/api/files/image")
+@app.get("/api/files/image/")
+def preview_local_image(
+    path: str,
+    base_dir: str | None = None,
+    current_user: str = Depends(get_current_user),
+) -> FileResponse:
+    base = None
+    if base_dir:
+        try:
+            base = _resolve_user_path(current_user, base_dir, must_exist=True, expect_dir=True)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            base = None
+
+    if base is not None:
+        try:
+            image_path = _resolve_user_path(current_user, path, base_dir=base, must_exist=True, expect_dir=False)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            image_path = _resolve_user_path(current_user, path, must_exist=True, expect_dir=False)
+    else:
+        image_path = _resolve_user_path(current_user, path, must_exist=True, expect_dir=False)
+
+    if image_path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"unsupported image extension: {image_path.suffix.lower()}")
+    return FileResponse(image_path)
+
+
+@app.get("/api/jobs/{job_id}", response_model=JobStateResponse)
+def get_job(job_id: str, current_user: str = Depends(get_current_user)) -> JobStateResponse:
+    return _job_response(job_id, current_user)
+
+
+@app.get("/api/jobs", response_model=list[JobStateResponse])
+def list_jobs(current_user: str = Depends(get_current_user)) -> list[JobStateResponse]:
+    items = job_manager.list_jobs(owner=current_user)
+    return [JobStateResponse(**item) for item in items]
+
+
+@app.get("/api/jobs/{job_id}/result.zip")
+async def download_job_result_zip(job_id: str, current_user: str = Depends(get_current_user)) -> FileResponse:
+    job = job_manager.get_job(job_id, owner=current_user)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
+    if job.status != "completed":
+        raise HTTPException(status_code=400, detail="Job is not completed yet")
+    if not job.output_dir:
+        raise HTTPException(status_code=400, detail="Job output directory is empty")
+
+    output_dir = _resolve_user_path(current_user, job.output_dir, must_exist=True, expect_dir=True)
+    bundle_path = _resolve_user_path(
+        current_user,
+        f"tmp/downloads/{job_id}_{uuid4().hex[:10]}.zip",
+        must_exist=False,
+        expect_dir=False,
+    )
+
+    file_count = await asyncio.to_thread(_zip_directory, output_dir, bundle_path)
+    if file_count <= 0:
+        raise HTTPException(status_code=400, detail="Output directory has no files to bundle")
+
+    return FileResponse(
+        bundle_path,
+        media_type="application/zip",
+        filename=f"{job_id}_result.zip",
+        background=BackgroundTask(_safe_remove_file, bundle_path),
+    )
+
+
+@app.websocket("/ws/jobs/{job_id}")
+async def ws_job_progress(websocket: WebSocket, job_id: str) -> None:
+    username = _get_ws_user(websocket)
+    if not username:
+        await websocket.close(code=1008)
+        return
+
+    await websocket.accept()
+    last_event_id = -1
+    try:
+        while True:
+            job = job_manager.get_job(job_id, owner=username)
+            if job is None:
+                await websocket.send_json({"error": f"job not found: {job_id}"})
+                await websocket.close(code=1008)
+                return
+
+            if job.last_event_id != last_event_id:
+                payload = JobStateResponse(**job.to_dict())
+                await websocket.send_json(jsonable_encoder(payload))
+                last_event_id = job.last_event_id
+
+            if job.status in {"completed", "failed"}:
+                await websocket.close(code=1000)
+                return
+
+            await asyncio.sleep(0.4)
+    except WebSocketDisconnect:
+        return
+
+
+@app.get("/")
+def portal() -> FileResponse:
+    index_path = FRONTEND_DIR / "index.html"
+    if not index_path.exists():
+        raise HTTPException(status_code=404, detail="frontend/index.html not found")
+    return FileResponse(index_path)

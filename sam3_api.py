@@ -1,0 +1,389 @@
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterable
+import xml.etree.ElementTree as ET
+
+import cv2
+import numpy as np
+from ultralytics import SAM
+from ultralytics.models.sam import SAM3SemanticPredictor
+
+
+@dataclass
+class SavedAnnotation:
+    source_path: Path
+    xml_path: Path
+    json_path: Path
+    num_instances: int
+
+
+class SAM3SegmentationAPI:
+    """Unified SAM3 API for prompt-based segmentation and annotation export."""
+
+    def __init__(
+        self,
+        model_path: str | Path,
+        output_dir: str | Path,
+        conf: float = 0.25,
+        half: bool = True,
+        save_visualization: bool = False,
+        **predict_kwargs: Any,
+    ) -> None:
+        self.model_path = Path(model_path)
+        self.output_dir = Path(output_dir)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.model = SAM(str(self.model_path))
+        self._semantic_predictor = None
+        self.predict_defaults = {
+            "conf": conf,
+            "half": half,
+            "save": save_visualization,
+        }
+        self.predict_defaults.update(predict_kwargs)
+
+    def _get_semantic_predictor(self) -> SAM3SemanticPredictor:
+        if self._semantic_predictor is None:
+            overrides = dict(
+                conf=self.predict_defaults.get("conf", 0.25),
+                task="segment",
+                mode="predict",
+                model=str(self.model_path),
+                half=self.predict_defaults.get("half", True),
+                save=self.predict_defaults.get("save", False),
+            )
+            self._semantic_predictor = SAM3SemanticPredictor(overrides=overrides)
+        return self._semantic_predictor
+
+    def predict(
+        self,
+        source: str | Path,
+        points: Iterable[Iterable[float]] | Iterable[float] | None = None,
+        labels: Iterable[int] | int | None = None,
+        bboxes: Iterable[Iterable[float]] | Iterable[float] | None = None,
+        **kwargs: Any,
+    ) -> list[Any]:
+        source = str(source)
+        params = dict(self.predict_defaults)
+        params.update(kwargs)
+
+        if points is not None:
+            points = self._normalize_points(points)
+            labels = self._normalize_labels(labels, len(points))
+            params["points"] = points
+            params["labels"] = labels
+
+        if bboxes is not None:
+            params["bboxes"] = self._normalize_bboxes(bboxes)
+
+        results = self.model.predict(source=source, **params)
+        return list(results) if isinstance(results, (list, tuple)) else [results]
+
+    def predict_by_points(
+        self,
+        source: str | Path,
+        points: Iterable[Iterable[float]] | Iterable[float],
+        labels: Iterable[int] | int | None = None,
+        **kwargs: Any,
+    ) -> list[Any]:
+        return self.predict(source=source, points=points, labels=labels, **kwargs)
+
+    def predict_by_bboxes(
+        self,
+        source: str | Path,
+        bboxes: Iterable[Iterable[float]] | Iterable[float],
+        **kwargs: Any,
+    ) -> list[Any]:
+        return self.predict(source=source, bboxes=bboxes, **kwargs)
+
+    def predict_by_text(
+        self,
+        source: str | Path,
+        text: str | list[str],
+    ) -> list[Any]:
+        predictor = self._get_semantic_predictor()
+        source = str(source)
+        text_prompts = [text] if isinstance(text, str) else list(text)
+        predictor.set_image(source)
+        results = predictor(text=text_prompts)
+        return list(results) if isinstance(results, (list, tuple)) else [results]
+
+    def predict_by_visual_example(
+        self,
+        source: str | Path | np.ndarray,
+        bbox: Iterable[float] | Iterable[Iterable[float]],
+        text: str | list[str] | None = None,
+    ) -> list[Any]:
+        """Use one visual example box to discover and segment same-type targets on the whole image."""
+        predictor = self._get_semantic_predictor()
+        bboxes = self._normalize_bboxes(bbox)
+        text_prompts = None if text is None else ([text] if isinstance(text, str) else list(text))
+
+        source_path: str | None = None
+        if isinstance(source, (str, Path)):
+            source_path = str(source)
+            image = cv2.imread(source_path)
+            if image is None:
+                raise ValueError(f"Failed to read image: {source_path}")
+            predictor.set_image(source_path)
+        elif isinstance(source, np.ndarray):
+            image = source
+            predictor.set_image(image)
+        else:
+            raise TypeError(f"Unsupported source type for visual prompt: {type(source)}")
+
+        src_shape = image.shape[:2]
+        masks, boxes = predictor.inference_features(
+            predictor.features,
+            src_shape=src_shape,
+            bboxes=bboxes,
+            text=text_prompts,
+        )
+
+        if masks is None:
+            return []
+
+        names = predictor.model.names if getattr(predictor.model, "names", None) else {0: "object"}
+        result = type("VisualPromptResult", (), {})()
+        result.path = source_path
+        result.orig_shape = src_shape
+        result.names = names
+        result.masks = type("MaskData", (), {"xy": []})()
+        result.boxes = type(
+            "BoxData",
+            (),
+            {
+                "xyxy": boxes[:, :4],
+                "conf": boxes[:, 4],
+                "cls": boxes[:, 5],
+            },
+        )()
+
+        contours: list[Any] = []
+        masks_np = masks.detach().cpu().numpy()
+        for mask in masks_np:
+            mask_u8 = (mask.astype("uint8")) * 255
+            found, _ = cv2.findContours(mask_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if not found:
+                contours.append([])
+                continue
+            largest = max(found, key=cv2.contourArea)
+            contours.append(largest.reshape(-1, 2))
+        result.masks.xy = contours
+        return [result]
+
+    def save_annotations(
+        self,
+        results: list[Any] | Any,
+        source: str | Path | None = None,
+        default_label: str = "object",
+        output_stem: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> list[SavedAnnotation]:
+        if not isinstance(results, (list, tuple)):
+            results = [results]
+
+        source_path_fallback = Path(source) if source else None
+        saved_items: list[SavedAnnotation] = []
+
+        for idx, result in enumerate(results):
+            result_path = Path(getattr(result, "path", "")) if getattr(result, "path", None) else None
+            source_path = result_path or source_path_fallback or Path(f"result_{idx}.jpg")
+
+            stem = output_stem if output_stem else source_path.stem
+            if len(results) > 1:
+                stem = f"{stem}_{idx}"
+
+            height, width = self._extract_size(result)
+            instances = self._build_instances(result, default_label=default_label)
+
+            xml_path = self.output_dir / f"{stem}.xml"
+            json_path = self.output_dir / f"{stem}.json"
+
+            self._write_bbox_xml(xml_path, source_path, width, height, instances)
+            self._write_segmentation_json(json_path, source_path, width, height, instances, meta=meta)
+
+            saved_items.append(
+                SavedAnnotation(
+                    source_path=source_path,
+                    xml_path=xml_path,
+                    json_path=json_path,
+                    num_instances=len(instances),
+                )
+            )
+
+        return saved_items
+
+    @staticmethod
+    def _tensor_like_to_list(data: Any) -> list[Any]:
+        if data is None:
+            return []
+        if hasattr(data, "detach"):
+            data = data.detach()
+        if hasattr(data, "cpu"):
+            data = data.cpu()
+        if hasattr(data, "numpy"):
+            data = data.numpy()
+        if hasattr(data, "tolist"):
+            return data.tolist()
+        return list(data)
+
+    @staticmethod
+    def _polygon_bbox(polygon: list[list[float]]) -> list[float]:
+        xs = [pt[0] for pt in polygon]
+        ys = [pt[1] for pt in polygon]
+        return [min(xs), min(ys), max(xs), max(ys)]
+
+    @staticmethod
+    def _resolve_label(names: Any, cls_id: int | None, default_label: str) -> str:
+        if cls_id is None:
+            return default_label
+        resolved = None
+        if isinstance(names, dict):
+            resolved = names.get(cls_id, default_label)
+        elif isinstance(names, (list, tuple)) and 0 <= cls_id < len(names):
+            resolved = names[cls_id]
+
+        if resolved is None:
+            return default_label
+        resolved = str(resolved)
+        if resolved.strip().isdigit():
+            return default_label
+        return resolved
+
+    def _extract_size(self, result: Any) -> tuple[int, int]:
+        orig_shape = getattr(result, "orig_shape", None)
+        if orig_shape and len(orig_shape) >= 2:
+            return int(orig_shape[0]), int(orig_shape[1])
+        return 0, 0
+
+    def _build_instances(self, result: Any, default_label: str) -> list[dict[str, Any]]:
+        boxes = getattr(result, "boxes", None)
+        masks = getattr(result, "masks", None)
+
+        xyxy = self._tensor_like_to_list(getattr(boxes, "xyxy", None))
+        cls_ids = [int(v) for v in self._tensor_like_to_list(getattr(boxes, "cls", None))]
+        confs = [float(v) for v in self._tensor_like_to_list(getattr(boxes, "conf", None))]
+
+        polygons: list[list[list[float]]] = []
+        if masks is not None and getattr(masks, "xy", None) is not None:
+            for contour in masks.xy:
+                points = contour.tolist() if hasattr(contour, "tolist") else list(contour)
+                polygons.append([[float(x), float(y)] for x, y in points])
+
+        names = getattr(result, "names", {}) or {}
+        num_instances = max(len(xyxy), len(polygons))
+        instances: list[dict[str, Any]] = []
+
+        for idx in range(num_instances):
+            polygon = polygons[idx] if idx < len(polygons) else []
+
+            if idx < len(xyxy):
+                bbox = [float(v) for v in xyxy[idx]]
+            elif polygon:
+                bbox = [float(v) for v in self._polygon_bbox(polygon)]
+            else:
+                continue
+
+            cls_id = cls_ids[idx] if idx < len(cls_ids) else None
+            label = self._resolve_label(names, cls_id, default_label)
+            score = confs[idx] if idx < len(confs) else None
+
+            instances.append(
+                {
+                    "id": idx,
+                    "label": label,
+                    "score": score,
+                    "bbox_xyxy": bbox,
+                    "segmentation": polygon,
+                }
+            )
+
+        return instances
+
+    @staticmethod
+    def _write_bbox_xml(
+        xml_path: Path,
+        image_path: Path,
+        width: int,
+        height: int,
+        instances: list[dict[str, Any]],
+    ) -> None:
+        root = ET.Element("annotation")
+        ET.SubElement(root, "filename").text = image_path.name
+        ET.SubElement(root, "path").text = str(image_path)
+
+        size = ET.SubElement(root, "size")
+        ET.SubElement(size, "width").text = str(int(width))
+        ET.SubElement(size, "height").text = str(int(height))
+        ET.SubElement(size, "depth").text = "3"
+
+        for inst in instances:
+            xmin, ymin, xmax, ymax = inst["bbox_xyxy"]
+            score = inst.get("score")
+            obj = ET.SubElement(root, "object")
+            ET.SubElement(obj, "name").text = inst["label"]
+            ET.SubElement(obj, "pose").text = "Unspecified"
+            ET.SubElement(obj, "truncated").text = "0"
+            ET.SubElement(obj, "difficult").text = "0"
+            ET.SubElement(obj, "confidence").text = f"{float(score):.6f}" if score is not None else "-1"
+            bnd = ET.SubElement(obj, "bndbox")
+            ET.SubElement(bnd, "xmin").text = str(int(round(xmin)))
+            ET.SubElement(bnd, "ymin").text = str(int(round(ymin)))
+            ET.SubElement(bnd, "xmax").text = str(int(round(xmax)))
+            ET.SubElement(bnd, "ymax").text = str(int(round(ymax)))
+
+        tree = ET.ElementTree(root)
+        try:
+            ET.indent(tree, space="  ")
+        except AttributeError:
+            pass
+        tree.write(xml_path, encoding="utf-8", xml_declaration=True)
+
+    @staticmethod
+    def _write_segmentation_json(
+        json_path: Path,
+        image_path: Path,
+        width: int,
+        height: int,
+        instances: list[dict[str, Any]],
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {
+            "image": {
+                "file_name": image_path.name,
+                "path": str(image_path),
+                "width": int(width),
+                "height": int(height),
+            },
+            "annotations": instances,
+        }
+        if meta:
+            payload["meta"] = meta
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+
+    @staticmethod
+    def _normalize_points(points: Iterable[Iterable[float]] | Iterable[float]) -> list[list[float]]:
+        points = list(points)
+        if len(points) == 2 and all(isinstance(v, (int, float)) for v in points):
+            return [[float(points[0]), float(points[1])]]
+        return [[float(p[0]), float(p[1])] for p in points]
+
+    @staticmethod
+    def _normalize_bboxes(bboxes: Iterable[Iterable[float]] | Iterable[float]) -> list[list[float]]:
+        bboxes = list(bboxes)
+        if len(bboxes) == 4 and all(isinstance(v, (int, float)) for v in bboxes):
+            return [[float(bboxes[0]), float(bboxes[1]), float(bboxes[2]), float(bboxes[3])]]
+        return [[float(b[0]), float(b[1]), float(b[2]), float(b[3])] for b in bboxes]
+
+    @staticmethod
+    def _normalize_labels(labels: Iterable[int] | int | None, num_points: int) -> list[int]:
+        if labels is None:
+            return [1] * num_points
+        if isinstance(labels, int):
+            labels = [labels]
+        labels = [int(v) for v in labels]
+        if len(labels) != num_points:
+            raise ValueError(f"labels length ({len(labels)}) must match points length ({num_points}).")
+        return labels
