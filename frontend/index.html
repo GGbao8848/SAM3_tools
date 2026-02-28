@@ -433,8 +433,7 @@
                 :class="activeJob.status === 'failed' ? 'bg-rose-500' : 'bg-primary-500 shadow-[0_0_10px_rgba(99,102,241,0.8)]'"
                 :style="{ width: Math.max(0, Math.min(100, activeJob.progress || 0)) + '%' }"></div>
             </div>
-            <p class="text-[10px] text-primary-300/80 mt-1 font-mono truncate">{{ activeJob.message || 'Waiting for
-              stream...' }}</p>
+            <p class="text-[10px] text-primary-300/80 mt-1 font-mono truncate">{{ activeJob.message || 'Waiting for stream...' }}</p>
           </div>
           <div v-else class="text-[11px] text-primary-400/50 font-mono italic py-6 z-10">No active processes</div>
         </div>
