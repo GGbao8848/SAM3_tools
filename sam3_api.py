@@ -283,6 +283,7 @@ class SAM3SegmentationAPI:
         results: list[Any] | Any,
         source: str | Path | None = None,
         default_label: str = "object",
+        force_default_label: bool = False,
         output_stem: str | None = None,
         meta: dict[str, Any] | None = None,
     ) -> list[SavedAnnotation]:
@@ -301,7 +302,11 @@ class SAM3SegmentationAPI:
                 stem = f"{stem}_{idx}"
 
             height, width = self._extract_size(result)
-            instances = self._build_instances(result, default_label=default_label)
+            instances = self._build_instances(
+                result,
+                default_label=default_label,
+                force_default_label=force_default_label,
+            )
 
             xml_path = self.output_dir / f"{stem}.xml"
             json_path = self.output_dir / f"{stem}.json"
@@ -363,7 +368,12 @@ class SAM3SegmentationAPI:
             return int(orig_shape[0]), int(orig_shape[1])
         return 0, 0
 
-    def _build_instances(self, result: Any, default_label: str) -> list[dict[str, Any]]:
+    def _build_instances(
+        self,
+        result: Any,
+        default_label: str,
+        force_default_label: bool = False,
+    ) -> list[dict[str, Any]]:
         boxes = getattr(result, "boxes", None)
         masks = getattr(result, "masks", None)
 
@@ -392,7 +402,7 @@ class SAM3SegmentationAPI:
                 continue
 
             cls_id = cls_ids[idx] if idx < len(cls_ids) else None
-            label = self._resolve_label(names, cls_id, default_label)
+            label = default_label if force_default_label else self._resolve_label(names, cls_id, default_label)
             score = confs[idx] if idx < len(confs) else None
 
             instances.append(

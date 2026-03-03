@@ -1305,6 +1305,7 @@ async def oneshot_visual_prompt(
             results=results,
             source=source_path,
             default_label=prompt_label or "object",
+            force_default_label=True,
             output_stem=f"{Path(unique_name).stem}_visual",
             meta={
                 "prompt_type": "visual_example_bbox",

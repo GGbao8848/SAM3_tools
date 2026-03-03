@@ -118,6 +118,13 @@ const app = createApp({
         const isDrawing = ref(false);
         const startPoint = ref({ x: 0, y: 0 });
         const activeBox = ref(null); // {x1, y1, x2, y2}
+        const canvasZoom = ref(1);
+        const canvasBaseSize = ref({ width: 1, height: 1 });
+        const CANVAS_ZOOM_MIN = 0.25;
+        const CANVAS_ZOOM_MAX = 6;
+        const CANVAS_ZOOM_STEP = 1.1;
+
+        const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
         // Computed properties
         const activeTabLabel = computed(() => tabs.find(t => t.id === activeTab.value)?.label || '');
@@ -128,6 +135,11 @@ const app = createApp({
                 max: `${Math.round(activeBox.value.x2 * canvasScale.x)}, ${Math.round(activeBox.value.y2 * canvasScale.y)}`
             };
         });
+        const canvasStyle = computed(() => ({
+            width: `${Math.max(1, Math.round(canvasBaseSize.value.width * canvasZoom.value))}px`,
+            height: `${Math.max(1, Math.round(canvasBaseSize.value.height * canvasZoom.value))}px`
+        }));
+        const canvasZoomPercent = computed(() => `${Math.round(canvasZoom.value * 100)}%`);
         const canSubmit = computed(() => {
             if (activeTab.value === 'visual') return canvasImageLoaded.value && activeBox.value;
             if (!selectedDatasets.value.length) return false;
@@ -213,6 +225,7 @@ const app = createApp({
                     selectedReference.value = '';
                     canvasImageLoaded.value = false;
                     activeBox.value = null;
+                    canvasZoom.value = 1;
                 }
                 if (selectedTemplate.value && !templateAssets.value.some(x => x.path === selectedTemplate.value)) {
                     selectedTemplate.value = '';
@@ -249,6 +262,7 @@ const app = createApp({
                 selectedReference.value = '';
                 canvasImageLoaded.value = false;
                 activeBox.value = null;
+                canvasZoom.value = 1;
                 redrawCanvas();
                 return;
             }
@@ -338,6 +352,14 @@ const app = createApp({
         };
 
         // Canvas Logic
+        const resetCanvasViewport = () => {
+            canvasZoom.value = 1;
+            if (canvasWrapper.value) {
+                canvasWrapper.value.scrollLeft = 0;
+                canvasWrapper.value.scrollTop = 0;
+            }
+        };
+
         const loadBlobIntoCanvas = (blob) => {
             return new Promise((resolve, reject) => {
                 const url = URL.createObjectURL(blob);
@@ -345,6 +367,7 @@ const app = createApp({
                 img.onload = () => {
                     imageObj = img;
                     canvasImageLoaded.value = true;
+                    resetCanvasViewport();
                     fitCanvas();
                     redrawCanvas();
                     URL.revokeObjectURL(url);
@@ -379,6 +402,10 @@ const app = createApp({
 
             mainCanvas.value.width = Math.max(1, Math.round(imageObj.naturalWidth * ratio));
             mainCanvas.value.height = Math.max(1, Math.round(imageObj.naturalHeight * ratio));
+            canvasBaseSize.value = {
+                width: mainCanvas.value.width,
+                height: mainCanvas.value.height
+            };
 
             canvasScale.x = imageObj.naturalWidth / mainCanvas.value.width;
             canvasScale.y = imageObj.naturalHeight / mainCanvas.value.height;
@@ -410,6 +437,40 @@ const app = createApp({
                 x: Math.max(0, Math.min(mainCanvas.value.width, px)),
                 y: Math.max(0, Math.min(mainCanvas.value.height, py))
             };
+        };
+
+        const onCanvasWheel = (e) => {
+            if (!canvasImageLoaded.value || !canvasWrapper.value) return;
+            // 防止页面跟随滚动
+            if (e.cancelable) {
+                e.preventDefault();
+            }
+            e.stopPropagation();
+            const oldZoom = canvasZoom.value;
+            const nextZoom = clamp(
+                e.deltaY < 0 ? oldZoom * CANVAS_ZOOM_STEP : oldZoom / CANVAS_ZOOM_STEP,
+                CANVAS_ZOOM_MIN,
+                CANVAS_ZOOM_MAX
+            );
+            if (Math.abs(nextZoom - oldZoom) < 0.0001) return;
+
+            const wrap = canvasWrapper.value;
+            const wrapRect = wrap.getBoundingClientRect();
+            const pointerX = e.clientX - wrapRect.left;
+            const pointerY = e.clientY - wrapRect.top;
+            const imgX = (wrap.scrollLeft + pointerX) / oldZoom;
+            const imgY = (wrap.scrollTop + pointerY) / oldZoom;
+
+            canvasZoom.value = Number(nextZoom.toFixed(4));
+
+            nextTick(() => {
+                const desiredLeft = imgX * canvasZoom.value - pointerX;
+                const desiredTop = imgY * canvasZoom.value - pointerY;
+                const maxLeft = Math.max(0, wrap.scrollWidth - wrap.clientWidth);
+                const maxTop = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+                wrap.scrollLeft = clamp(desiredLeft, 0, maxLeft);
+                wrap.scrollTop = clamp(desiredTop, 0, maxTop);
+            });
         };
 
         const onCanvasDown = (e) => {
@@ -670,11 +731,13 @@ const app = createApp({
             if (newTab === 'visual') {
                 selectedReference.value = ''; // Detach template ref
                 imageObj = null; canvasImageLoaded.value = false; redrawCanvas();
+                resetCanvasViewport();
                 if (singleImageUpload.value && singleImageUpload.value.files[0]) {
                     loadBlobIntoCanvas(singleImageUpload.value.files[0]);
                 }
             } else if (newTab === 'template') {
                 imageObj = null; canvasImageLoaded.value = false; redrawCanvas();
+                resetCanvasViewport();
                 if (selectedReference.value) {
                     selectReference(selectedReference.value); // Trigger reload
                 }
@@ -690,7 +753,7 @@ const app = createApp({
             config,
             jobs, activeJob, resultViewTab, toggleJob, downloadResult, downloadJobResult, deleteJob, isDownloading, deletingJobId,
             autoLogs, formatTimeShort,
-            mainCanvas, canvasWrapper, canvasImageLoaded, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr,
+            mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
             singleImageUpload, loadSingleVisualImage,
             canSubmit, submitTask
         };

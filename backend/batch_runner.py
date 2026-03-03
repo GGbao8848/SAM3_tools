@@ -49,7 +49,8 @@ def process_text_batch(
     prompts = [request.prompt] if isinstance(request.prompt, str) else list(request.prompt)
     if not prompts:
         raise ValueError("prompt must not be empty")
-    default_label = request.prompt_label or (prompts[0] if len(prompts) == 1 else "object")
+    prompt_label = (request.prompt_label or "").strip()
+    default_label = prompt_label or (prompts[0] if len(prompts) == 1 else "object")
 
     total = len(images)
     processed = skipped = failed = 0
@@ -68,6 +69,7 @@ def process_text_batch(
                 results=results,
                 source=image_path,
                 default_label=default_label,
+                force_default_label=True,
                 output_stem=image_path.stem,
                 meta={"prompt_type": "text", "prompts": prompts},
             )
@@ -154,10 +156,13 @@ def process_points_batch(
                 labels = [p["label"] for p in prompts]
                 results = api.predict_by_points(source=image_path, points=points, labels=labels)
                 output_stem = f"{image_path.stem}_target_{target_id}"
+                prompt_label = (request.prompt_label or "").strip()
+                default_label = prompt_label or f"target_{target_id}"
                 saved_items = api.save_annotations(
                     results=results,
                     source=image_path,
-                    default_label=f"target_{target_id}",
+                    default_label=default_label,
+                    force_default_label=True,
                     output_stem=output_stem,
                     meta={
                         "prompt_type": "points",
@@ -235,7 +240,8 @@ def process_template_visual_batch(
             "reference_example_bbox_xyxy": example_bbox,
             "template_bbox_xyxy": template_bbox,
         }
-    default_label = request.prompt_label or "object"
+    prompt_label = (request.prompt_label or "").strip()
+    default_label = prompt_label or "object"
 
     pasted_preview_dir = Path(request.output_dir) / "_template_pasted_preview"
     if request.save_visualization:
@@ -294,6 +300,7 @@ def process_template_visual_batch(
                 results=[result],
                 source=image_path,
                 default_label=default_label,
+                force_default_label=True,
                 output_stem=output_stem,
                 meta={
                     "prompt_type": "template_visual_paste",

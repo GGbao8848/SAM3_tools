@@ -323,13 +323,14 @@
         <!-- Visual / Template Mode -->
         <div v-show="activeTab === 'template' || activeTab === 'visual'"
           class="flex-1 bg-slate-100 flex flex-col relative overflow-hidden p-4">
-          <div
-            class="bg-white rounded-lg shadow-inner w-full h-full flex items-center justify-center border border-slate-200 overflow-hidden relative"
+          <div class="bg-white rounded-lg shadow-inner w-full h-full border border-slate-200 overflow-auto relative"
             ref="canvasWrapper">
-            <canvas ref="mainCanvas" class="max-w-full max-h-full cursor-crosshair object-contain touch-none"
-              @pointerdown="onCanvasDown" @pointermove="onCanvasMove" @pointerup="onCanvasUp"
-              @pointerleave="onCanvasUp">
-            </canvas>
+            <div class="min-w-full min-h-full flex items-center justify-center">
+              <canvas ref="mainCanvas" class="cursor-crosshair touch-none shrink-0" :style="canvasStyle"
+                @wheel.stop.prevent="onCanvasWheel" @pointerdown="onCanvasDown" @pointermove="onCanvasMove"
+                @pointerup="onCanvasUp" @pointerleave="onCanvasUp">
+              </canvas>
+            </div>
 
             <!-- Empty State Overlay -->
             <div v-if="!canvasImageLoaded"
@@ -351,6 +352,8 @@
               <span class="bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded min-w-[65px] text-center font-semibold">{{
                 currentBoxStr.max }}</span>
             </div>
+            <div class="w-px h-4 bg-slate-200"></div>
+            <div class="text-xs font-mono text-slate-500">Zoom {{ canvasZoomPercent }}</div>
             <div class="w-px h-4 bg-slate-200"></div>
             <button @click="clearBox"
               class="text-xs font-medium text-slate-500 hover:text-rose-500 transition-colors flex items-center gap-1 cursor-pointer">

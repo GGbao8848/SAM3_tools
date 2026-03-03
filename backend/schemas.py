@@ -37,6 +37,7 @@ class PointsBatchRequest(BaseModel):
     points_file: str | None = None
     points_dir: str | None = None
     allow_default_points: bool = True
+    prompt_label: str | None = None
 
 
 class TemplateVisualBatchRequest(BaseModel):
