@@ -544,10 +544,10 @@ def _result_to_instances(result: Any) -> list[dict[str, Any]]:
     instances: list[dict[str, Any]] = []
     for i in range(num_instances):
         polygon = polygons[i] if i < len(polygons) else []
-        if i < len(box_list):
-            bbox = box_list[i]
-        elif polygon:
+        if polygon:
             bbox = _polygon_bbox(polygon)
+        elif i < len(box_list):
+            bbox = box_list[i]
         else:
             continue
         score = score_list[i] if i < len(score_list) else 0.0
@@ -904,8 +904,20 @@ def _render_prediction_preview(image: np.ndarray, result: Any) -> np.ndarray:
 
     xyxy = _to_numpy(getattr(getattr(result, "boxes", None), "xyxy", None))
     conf = _to_numpy(getattr(getattr(result, "boxes", None), "conf", None))
-    if xyxy.ndim == 2:
-        for idx, box in enumerate(xyxy):
+
+    # Prefer mask-derived boxes so preview aligns with exported bbox annotations.
+    box_source: list[list[float]] = []
+    if masks_xy:
+        for contour in masks_xy:
+            pts = np.asarray(contour, dtype=np.float32)
+            if pts.ndim == 2 and pts.shape[0] >= 1:
+                box_source.append(_polygon_bbox([[float(p[0]), float(p[1])] for p in pts]))
+
+    if not box_source and xyxy.ndim == 2:
+        box_source = [[float(v) for v in box[:4]] for box in xyxy]
+
+    if box_source:
+        for idx, box in enumerate(box_source):
             x1, y1, x2, y2 = [int(round(v)) for v in box[:4]]
             color = _index_color(idx)
             cv2.rectangle(rendered, (x1, y1), (x2, y2), color, 2, lineType=cv2.LINE_AA)

@@ -394,10 +394,10 @@ class SAM3SegmentationAPI:
         for idx in range(num_instances):
             polygon = polygons[idx] if idx < len(polygons) else []
 
-            if idx < len(xyxy):
-                bbox = [float(v) for v in xyxy[idx]]
-            elif polygon:
+            if polygon:
                 bbox = [float(v) for v in self._polygon_bbox(polygon)]
+            elif idx < len(xyxy):
+                bbox = [float(v) for v in xyxy[idx]]
             else:
                 continue
 
