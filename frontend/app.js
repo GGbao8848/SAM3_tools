@@ -112,6 +112,8 @@ const app = createApp({
         const resultViewTab = ref('pasted');
         const isDownloading = ref(false);
         const deletingJobId = ref('');
+        const isBatchDeleting = ref(false);
+        const selectedJobIds = ref([]);
         const stoppingJobId = ref('');
         let pollTimer = null;
         let ws = null;
@@ -161,6 +163,14 @@ const app = createApp({
             }
             if (activeTab.value === 'text') return config.value.prompt.trim().length > 0;
             return true; // For points
+        });
+        const selectedJobCount = computed(() => selectedJobIds.value.length);
+        const selectableJobIds = computed(() => jobs.value
+            .filter(j => j && j.job_id && j.status !== 'running' && j.status !== 'cancelling')
+            .map(j => j.job_id));
+        const allSelectableSelected = computed(() => {
+            if (!selectableJobIds.value.length) return false;
+            return selectableJobIds.value.every(id => selectedJobIds.value.includes(id));
         });
 
         // Helpers
@@ -552,6 +562,8 @@ const app = createApp({
                 const activeJobId = activeJob.value?.job_id || '';
                 const fetched = await fetchJson('/api/jobs');
                 jobs.value = Array.isArray(fetched) ? fetched : [];
+                const validIds = new Set(jobs.value.map(j => j.job_id));
+                selectedJobIds.value = selectedJobIds.value.filter(id => validIds.has(id));
                 if (activeJobId) {
                     if (!jobs.value.some(j => j.job_id === activeJobId)) {
                         activeJob.value = null;
@@ -637,6 +649,7 @@ const app = createApp({
             try {
                 deletingJobId.value = job.job_id;
                 await fetchJson(`/api/jobs/${encodeURIComponent(job.job_id)}?delete_output=false`, { method: 'DELETE' });
+                selectedJobIds.value = selectedJobIds.value.filter(id => id !== job.job_id);
                 if (activeJob.value && activeJob.value.job_id === job.job_id) {
                     activeJob.value = null;
                 }
@@ -647,6 +660,87 @@ const app = createApp({
             } finally {
                 deletingJobId.value = '';
             }
+        };
+
+        const isJobSelected = (jobId) => selectedJobIds.value.includes(jobId);
+
+        const toggleJobSelection = (job) => {
+            if (!job || !job.job_id) return;
+            if (job.status === 'running' || job.status === 'cancelling') return;
+            if (isJobSelected(job.job_id)) {
+                selectedJobIds.value = selectedJobIds.value.filter(id => id !== job.job_id);
+            } else {
+                selectedJobIds.value = [...selectedJobIds.value, job.job_id];
+            }
+        };
+
+        const toggleSelectAllJobs = () => {
+            if (allSelectableSelected.value) {
+                selectedJobIds.value = [];
+                return;
+            }
+            selectedJobIds.value = [...selectableJobIds.value];
+        };
+
+        const batchDeleteSelectedJobs = async () => {
+            if (!selectedJobIds.value.length || isBatchDeleting.value) return;
+            if (!confirm(`Delete ${selectedJobIds.value.length} selected job records? (output files will be kept)`)) return;
+
+            try {
+                isBatchDeleting.value = true;
+                const payload = {
+                    job_ids: selectedJobIds.value,
+                    delete_output: false
+                };
+                const res = await fetchJson('/api/jobs/batch-delete', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const deleted = Array.isArray(res.deleted_job_ids) ? res.deleted_job_ids : [];
+                const blocked = Array.isArray(res.blocked_job_ids) ? res.blocked_job_ids : [];
+                const notFound = Array.isArray(res.not_found_job_ids) ? res.not_found_job_ids : [];
+
+                selectedJobIds.value = selectedJobIds.value.filter(id => !deleted.includes(id));
+                if (activeJob.value && deleted.includes(activeJob.value.job_id)) {
+                    activeJob.value = null;
+                }
+                await refreshJobsList();
+
+                appendLog(`Batch delete done: deleted ${deleted.length}`, deleted.length ? 'ok' : 'warn');
+                if (blocked.length) appendLog(`Blocked running jobs: ${blocked.length}`, 'warn');
+                if (notFound.length) appendLog(`Not found jobs: ${notFound.length}`, 'warn');
+            } catch (err) {
+                appendLog(`Batch delete failed: ${err.message}`, 'err');
+            } finally {
+                isBatchDeleting.value = false;
+            }
+        };
+
+        const _dirnameFromPath = (filePath) => {
+            const text = String(filePath || '').trim();
+            if (!text) return '';
+            const normalized = text.replace(/\\/g, '/');
+            const idx = normalized.lastIndexOf('/');
+            if (idx <= 0) return normalized;
+            return normalized.slice(0, idx);
+        };
+
+        const buildExternalViewerUrl = (imagePath) => {
+            const dirPath = _dirnameFromPath(imagePath);
+            if (!dirPath) return '';
+            const host = window.location.hostname || '127.0.0.1';
+            return `http://${host}:8080/image-viewer?path=${encodeURIComponent(dirPath)}`;
+        };
+
+        const openExternalViewer = (res) => {
+            const url = buildExternalViewerUrl(res?.image_path);
+            if (!url) {
+                appendLog('No image path found for external viewer', 'warn');
+                return;
+            }
+            window.open(url, '_blank', 'noopener');
         };
 
         const stopJob = async (job) => {
@@ -805,6 +899,8 @@ const app = createApp({
             templateAssets, selectedTemplate,
             config,
             jobs, activeJob, resultViewTab, toggleJob, downloadResult, downloadJobResult, deleteJob, stopJob, isDownloading, deletingJobId, stoppingJobId,
+            selectedJobIds, selectedJobCount, isBatchDeleting, allSelectableSelected, isJobSelected, toggleJobSelection, toggleSelectAllJobs, batchDeleteSelectedJobs,
+            buildExternalViewerUrl, openExternalViewer,
             autoLogs, formatTimeShort,
             mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
             singleImageUpload, loadSingleVisualImage,

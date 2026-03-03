@@ -42,6 +42,8 @@ from backend.job_manager import JobManager
 from backend.schemas import (
     AuthInfoResponse,
     DatasetUploadResponse,
+    JobBatchDeleteRequest,
+    JobBatchDeleteResponse,
     JobCreateResponse,
     JobStateResponse,
     OneShotVisualResponse,
@@ -1582,6 +1584,63 @@ def delete_job(
         "job_id": job_id,
         "deleted_output": deleted_output,
     }
+
+
+@app.post("/api/jobs/batch-delete", response_model=JobBatchDeleteResponse)
+def batch_delete_jobs(
+    request: JobBatchDeleteRequest,
+    current_user: str = Depends(get_current_user),
+) -> JobBatchDeleteResponse:
+    _backfill_job_history_from_outputs(current_user)
+
+    raw_ids = [str(job_id or "").strip() for job_id in request.job_ids]
+    job_ids: list[str] = []
+    seen: set[str] = set()
+    for job_id in raw_ids:
+        if not job_id or job_id in seen:
+            continue
+        seen.add(job_id)
+        job_ids.append(job_id)
+
+    if not job_ids:
+        raise HTTPException(status_code=400, detail="job_ids must not be empty")
+
+    deleted_job_ids: list[str] = []
+    blocked_job_ids: list[str] = []
+    not_found_job_ids: list[str] = []
+    deleted_output_count = 0
+
+    for job_id in job_ids:
+        runtime_job = job_manager.get_job(job_id, owner=current_user)
+        if runtime_job is not None and runtime_job.status in {"running", "cancelling"}:
+            blocked_job_ids.append(job_id)
+            continue
+
+        output_dir_raw = runtime_job.output_dir if runtime_job is not None else None
+        removed_runtime = job_manager.delete_job(job_id, owner=current_user) if runtime_job is not None else False
+        removed_history = _remove_job_history_payload(current_user, job_id)
+
+        if removed_history is not None and not output_dir_raw:
+            output_dir_raw = str(removed_history.get("output_dir") or "").strip() or None
+
+        if not removed_runtime and removed_history is None:
+            not_found_job_ids.append(job_id)
+            continue
+
+        if request.delete_output and output_dir_raw:
+            output_dir = _resolve_user_path(current_user, output_dir_raw, must_exist=False, expect_dir=True)
+            if output_dir.exists() and output_dir.is_dir():
+                shutil.rmtree(output_dir, ignore_errors=True)
+                deleted_output_count += 1
+
+        deleted_job_ids.append(job_id)
+
+    return JobBatchDeleteResponse(
+        deleted_job_ids=deleted_job_ids,
+        blocked_job_ids=blocked_job_ids,
+        not_found_job_ids=not_found_job_ids,
+        deleted_output_count=deleted_output_count,
+    )
 
 
 @app.websocket("/ws/jobs/{job_id}")

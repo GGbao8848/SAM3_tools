@@ -86,6 +86,18 @@ class JobCreateResponse(BaseModel):
     status: str
 
 
+class JobBatchDeleteRequest(BaseModel):
+    job_ids: list[str]
+    delete_output: bool = False
+
+
+class JobBatchDeleteResponse(BaseModel):
+    deleted_job_ids: list[str] = Field(default_factory=list)
+    blocked_job_ids: list[str] = Field(default_factory=list)
+    not_found_job_ids: list[str] = Field(default_factory=list)
+    deleted_output_count: int = 0
+
+
 class JobStateResponse(BaseModel):
     job_id: str
     job_type: str
