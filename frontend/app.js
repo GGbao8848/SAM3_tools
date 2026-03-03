@@ -81,6 +81,14 @@ const app = createApp({
             paste_x: 8,
             paste_y: 8,
             paste_filter_iou: 0.60,
+            sliding_window_enabled: true,
+            sliding_window_mode: 'strip', // strip | large
+            strip_overlap_ratio: 0.30,
+            large_window_width: 1024,
+            large_window_height: 1024,
+            large_overlap_x_ratio: 0.30,
+            large_overlap_y_ratio: 0.30,
+            merge_iou: 0.30,
             recursive: true,
             save_visualization: true,
             save_result_visualization: true,
@@ -692,6 +700,14 @@ const app = createApp({
                         payload.paste_filter_iou = config.value.paste_filter_iou;
                         payload.save_result_visualization = config.value.save_result_visualization;
                         payload.exclude_paste_instance = config.value.exclude_paste_instance;
+                        payload.sliding_window_enabled = config.value.sliding_window_enabled;
+                        payload.sliding_window_mode = config.value.sliding_window_mode;
+                        payload.strip_overlap_ratio = config.value.strip_overlap_ratio;
+                        payload.large_window_width = config.value.large_window_width;
+                        payload.large_window_height = config.value.large_window_height;
+                        payload.large_overlap_x_ratio = config.value.large_overlap_x_ratio;
+                        payload.large_overlap_y_ratio = config.value.large_overlap_y_ratio;
+                        payload.merge_iou = config.value.merge_iou;
                         endpoint = '/api/jobs/template_visual';
                     }
                     else if (mode === 'text') {

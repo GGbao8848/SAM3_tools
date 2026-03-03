@@ -297,6 +297,56 @@
                     class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
                 </label>
                 <label class="flex items-center gap-2 md:col-span-2">
+                  <input type="checkbox" v-model="config.sliding_window_enabled"
+                    class="w-3.5 h-3.5 text-primary-600 rounded">
+                  <span class="text-slate-600 font-medium">滑窗标注（默认开启，适合长条/大图）</span>
+                </label>
+                <div v-if="config.sliding_window_enabled"
+                  class="md:col-span-4 grid grid-cols-2 md:grid-cols-4 gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50/60">
+                  <label class="flex flex-col gap-1 md:col-span-2">
+                    <span class="text-slate-500 font-medium">滑窗模式</span>
+                    <select v-model="config.sliding_window_mode"
+                      class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
+                      <option value="strip">选项1：横向长条图（窗口=高度）</option>
+                      <option value="large">选项2：大图（自定义窗口）</option>
+                    </select>
+                  </label>
+                  <label class="flex flex-col gap-1">
+                    <span class="text-slate-500 font-medium">合并去重 IoU</span>
+                    <input type="number" v-model.number="config.merge_iou" step="0.01" min="0" max="1"
+                      class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
+                  </label>
+                  <template v-if="config.sliding_window_mode === 'strip'">
+                    <label class="flex flex-col gap-1">
+                      <span class="text-slate-500 font-medium">横向重叠比例</span>
+                      <input type="number" v-model.number="config.strip_overlap_ratio" step="0.01" min="0" max="0.95"
+                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
+                    </label>
+                  </template>
+                  <template v-else>
+                    <label class="flex flex-col gap-1">
+                      <span class="text-slate-500 font-medium">窗口宽</span>
+                      <input type="number" v-model.number="config.large_window_width" step="1" min="64" max="8192"
+                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
+                    </label>
+                    <label class="flex flex-col gap-1">
+                      <span class="text-slate-500 font-medium">窗口高</span>
+                      <input type="number" v-model.number="config.large_window_height" step="1" min="64" max="8192"
+                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
+                    </label>
+                    <label class="flex flex-col gap-1">
+                      <span class="text-slate-500 font-medium">横向重叠比例</span>
+                      <input type="number" v-model.number="config.large_overlap_x_ratio" step="0.01" min="0" max="0.95"
+                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
+                    </label>
+                    <label class="flex flex-col gap-1">
+                      <span class="text-slate-500 font-medium">纵向重叠比例</span>
+                      <input type="number" v-model.number="config.large_overlap_y_ratio" step="0.01" min="0" max="0.95"
+                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
+                    </label>
+                  </template>
+                </div>
+                <label class="flex items-center gap-2 md:col-span-2">
                   <input type="checkbox" v-model="config.save_visualization"
                     class="w-3.5 h-3.5 text-primary-600 rounded">
                   <span class="text-slate-600 font-medium">保存贴图中间结果（预览图）</span>

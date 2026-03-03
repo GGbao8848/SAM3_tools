@@ -265,21 +265,28 @@ def process_template_visual_batch(
             if image is None:
                 raise ValueError(f"Failed to read image: {image_path}")
 
-            pasted_image, pasted_bbox = _paste_rgba(image, template_rgba, request.paste_x, request.paste_y)
-            results = api.predict_by_visual_example(source=pasted_image, bbox=pasted_bbox)
-            if not results:
-                raise ValueError("No instances found for this image")
+            if request.sliding_window_enabled:
+                result, pasted_preview_img, extra_meta = _predict_template_visual_sliding(
+                    api=api,
+                    image=image,
+                    image_path=image_path,
+                    template_rgba=template_rgba,
+                    request=request,
+                )
+            else:
+                result, pasted_preview_img, extra_meta = _predict_template_visual_single(
+                    api=api,
+                    image=image,
+                    template_rgba=template_rgba,
+                    request=request,
+                )
 
-            result = results[0]
-            if request.exclude_paste_instance:
-                result = _filter_pasted_instance_from_result(result, pasted_bbox, request.paste_filter_iou)
-
-            num_instances = _result_instance_count(result)
+            num_instances = _result_instance_count(result) if result is not None else 0
             if num_instances <= 0:
                 pasted_preview_path = None
-                if request.save_visualization:
+                if request.save_visualization and pasted_preview_img is not None:
                     preview_path = pasted_preview_dir / f"{image_path.stem}_pasted{image_path.suffix}"
-                    cv2.imwrite(str(preview_path), pasted_image)
+                    cv2.imwrite(str(preview_path), pasted_preview_img)
                     pasted_preview_path = str(preview_path)
 
                 skipped += 1
@@ -305,16 +312,13 @@ def process_template_visual_batch(
                 meta={
                     "prompt_type": "template_visual_paste",
                     **template_meta,
-                    "pasted_bbox_xyxy": pasted_bbox,
-                    "paste_xy": [int(request.paste_x), int(request.paste_y)],
-                    "exclude_paste_instance": bool(request.exclude_paste_instance),
-                    "paste_filter_iou": float(request.paste_filter_iou),
+                    **extra_meta,
                 },
             )
             pasted_preview_path = None
-            if request.save_visualization:
+            if request.save_visualization and pasted_preview_img is not None:
                 preview_path = pasted_preview_dir / f"{image_path.stem}_pasted{image_path.suffix}"
-                cv2.imwrite(str(preview_path), pasted_image)
+                cv2.imwrite(str(preview_path), pasted_preview_img)
                 pasted_preview_path = str(preview_path)
 
             prediction_preview_path = None
@@ -361,6 +365,279 @@ def process_template_visual_batch(
                 progress=(idx / total) * 100.0 if total else 0.0,
                 message=f"Processed {idx}/{total} images",
             )
+
+
+def _predict_template_visual_single(
+    api: SAM3SegmentationAPI,
+    image: np.ndarray,
+    template_rgba: np.ndarray,
+    request: TemplateVisualBatchRequest,
+) -> tuple[Any | None, np.ndarray, dict[str, Any]]:
+    pasted_image, pasted_bbox = _paste_rgba(image, template_rgba, request.paste_x, request.paste_y)
+    results = api.predict_by_visual_example(source=pasted_image, bbox=pasted_bbox)
+    if not results:
+        return None, pasted_image, {
+            "sliding_window_enabled": False,
+            "pasted_bbox_xyxy": pasted_bbox,
+            "paste_xy": [int(request.paste_x), int(request.paste_y)],
+            "exclude_paste_instance": bool(request.exclude_paste_instance),
+            "paste_filter_iou": float(request.paste_filter_iou),
+        }
+
+    result = results[0]
+    if request.exclude_paste_instance:
+        result = _filter_pasted_instance_from_result(result, pasted_bbox, request.paste_filter_iou)
+
+    return result, pasted_image, {
+        "sliding_window_enabled": False,
+        "pasted_bbox_xyxy": pasted_bbox,
+        "paste_xy": [int(request.paste_x), int(request.paste_y)],
+        "exclude_paste_instance": bool(request.exclude_paste_instance),
+        "paste_filter_iou": float(request.paste_filter_iou),
+    }
+
+
+def _predict_template_visual_sliding(
+    api: SAM3SegmentationAPI,
+    image: np.ndarray,
+    image_path: Path,
+    template_rgba: np.ndarray,
+    request: TemplateVisualBatchRequest,
+) -> tuple[Any | None, np.ndarray, dict[str, Any]]:
+    ih, iw = image.shape[:2]
+    windows, window_meta = _build_sliding_windows(iw=iw, ih=ih, request=request)
+
+    pasted_canvas = image.copy()
+    all_instances: list[dict[str, Any]] = []
+
+    for x, y, w, h in windows:
+        crop = image[y:y + h, x:x + w]
+        if crop.size == 0:
+            continue
+
+        pasted_crop, pasted_bbox_local = _paste_rgba(crop, template_rgba, request.paste_x, request.paste_y)
+        pasted_canvas[y:y + h, x:x + w] = pasted_crop
+
+        results = api.predict_by_visual_example(source=pasted_crop, bbox=pasted_bbox_local)
+        if not results:
+            continue
+
+        result = results[0]
+        if request.exclude_paste_instance:
+            result = _filter_pasted_instance_from_result(result, pasted_bbox_local, request.paste_filter_iou)
+
+        local_instances = _result_to_instances(result)
+        if not local_instances:
+            continue
+        global_instances = _shift_and_clip_instances(local_instances, dx=x, dy=y, image_w=iw, image_h=ih)
+        all_instances.extend(global_instances)
+
+    merged_instances = _dedupe_instances_by_iou(all_instances, request.merge_iou)
+    merged_result = _instances_to_result(merged_instances, image_path=image_path, image_shape=(ih, iw))
+
+    meta = {
+        "sliding_window_enabled": True,
+        "paste_xy": [int(request.paste_x), int(request.paste_y)],
+        "exclude_paste_instance": bool(request.exclude_paste_instance),
+        "paste_filter_iou": float(request.paste_filter_iou),
+        "merge_iou": float(request.merge_iou),
+        "sliding": {
+            **window_meta,
+            "window_count": len(windows),
+            "raw_instances": len(all_instances),
+            "merged_instances": len(merged_instances),
+        },
+    }
+    if not merged_instances:
+        return None, pasted_canvas, meta
+    return merged_result, pasted_canvas, meta
+
+
+def _build_sliding_windows(iw: int, ih: int, request: TemplateVisualBatchRequest) -> tuple[list[tuple[int, int, int, int]], dict[str, Any]]:
+    mode = str(request.sliding_window_mode or "strip").strip().lower()
+    if mode not in {"strip", "large"}:
+        mode = "strip"
+
+    windows: list[tuple[int, int, int, int]] = []
+    if mode == "strip":
+        win_h = max(1, ih)
+        win_w = max(1, min(ih, iw))
+        xs, step_x = _axis_starts(total=iw, win=win_w, overlap_ratio=request.strip_overlap_ratio)
+        for x in xs:
+            windows.append((x, 0, win_w, win_h))
+        meta = {
+            "mode": "strip",
+            "window_width": int(win_w),
+            "window_height": int(win_h),
+            "overlap_x_ratio": float(request.strip_overlap_ratio),
+            "step_x": int(step_x),
+            "step_y": int(win_h),
+        }
+        return windows, meta
+
+    win_w = max(1, min(int(request.large_window_width), iw))
+    win_h = max(1, min(int(request.large_window_height), ih))
+    xs, step_x = _axis_starts(total=iw, win=win_w, overlap_ratio=request.large_overlap_x_ratio)
+    ys, step_y = _axis_starts(total=ih, win=win_h, overlap_ratio=request.large_overlap_y_ratio)
+    for y in ys:
+        for x in xs:
+            windows.append((x, y, win_w, win_h))
+    meta = {
+        "mode": "large",
+        "window_width": int(win_w),
+        "window_height": int(win_h),
+        "overlap_x_ratio": float(request.large_overlap_x_ratio),
+        "overlap_y_ratio": float(request.large_overlap_y_ratio),
+        "step_x": int(step_x),
+        "step_y": int(step_y),
+    }
+    return windows, meta
+
+
+def _axis_starts(total: int, win: int, overlap_ratio: float) -> tuple[list[int], int]:
+    total = max(1, int(total))
+    win = max(1, min(int(win), total))
+    overlap_ratio = float(np.clip(overlap_ratio, 0.0, 0.95))
+    step = max(1, int(round(win * (1.0 - overlap_ratio))))
+
+    starts = [0]
+    max_start = total - win
+    cur = 0
+    while cur < max_start:
+        nxt = cur + step
+        if nxt > max_start:
+            nxt = max_start
+        if nxt == cur:
+            break
+        starts.append(int(nxt))
+        cur = int(nxt)
+    return starts, step
+
+
+def _polygon_bbox(polygon: list[list[float]]) -> list[float]:
+    xs = [pt[0] for pt in polygon]
+    ys = [pt[1] for pt in polygon]
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def _result_to_instances(result: Any) -> list[dict[str, Any]]:
+    boxes = getattr(result, "boxes", None)
+    masks = getattr(result, "masks", None)
+    xyxy = _to_numpy(getattr(boxes, "xyxy", None))
+    conf = _to_numpy(getattr(boxes, "conf", None))
+    masks_xy = getattr(masks, "xy", None) or []
+
+    box_list: list[list[float]] = []
+    if isinstance(xyxy, np.ndarray) and xyxy.ndim == 2:
+        box_list = [[float(v) for v in row[:4]] for row in xyxy]
+
+    score_list: list[float] = []
+    if isinstance(conf, np.ndarray) and conf.ndim == 1:
+        score_list = [float(v) for v in conf]
+
+    polygons: list[list[list[float]]] = []
+    for contour in masks_xy:
+        pts = contour.tolist() if hasattr(contour, "tolist") else list(contour)
+        polygons.append([[float(x), float(y)] for x, y in pts])
+
+    num_instances = max(len(box_list), len(polygons))
+    instances: list[dict[str, Any]] = []
+    for i in range(num_instances):
+        polygon = polygons[i] if i < len(polygons) else []
+        if i < len(box_list):
+            bbox = box_list[i]
+        elif polygon:
+            bbox = _polygon_bbox(polygon)
+        else:
+            continue
+        score = score_list[i] if i < len(score_list) else 0.0
+        instances.append(
+            {
+                "bbox_xyxy": bbox,
+                "score": float(score),
+                "segmentation": polygon,
+            }
+        )
+    return instances
+
+
+def _shift_and_clip_instances(
+    instances: list[dict[str, Any]],
+    dx: int,
+    dy: int,
+    image_w: int,
+    image_h: int,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    max_x = float(max(0, image_w - 1))
+    max_y = float(max(0, image_h - 1))
+    for inst in instances:
+        x1, y1, x2, y2 = [float(v) for v in inst["bbox_xyxy"]]
+        gx1 = float(np.clip(x1 + dx, 0.0, max_x))
+        gy1 = float(np.clip(y1 + dy, 0.0, max_y))
+        gx2 = float(np.clip(x2 + dx, 0.0, float(image_w)))
+        gy2 = float(np.clip(y2 + dy, 0.0, float(image_h)))
+        if gx2 <= gx1 or gy2 <= gy1:
+            continue
+
+        seg = inst.get("segmentation") or []
+        global_seg: list[list[float]] = []
+        for pt in seg:
+            px = float(np.clip(float(pt[0]) + dx, 0.0, max_x))
+            py = float(np.clip(float(pt[1]) + dy, 0.0, max_y))
+            global_seg.append([px, py])
+
+        out.append(
+            {
+                "bbox_xyxy": [gx1, gy1, gx2, gy2],
+                "score": float(inst.get("score") or 0.0),
+                "segmentation": global_seg,
+            }
+        )
+    return out
+
+
+def _dedupe_instances_by_iou(instances: list[dict[str, Any]], iou_thres: float) -> list[dict[str, Any]]:
+    if not instances:
+        return []
+    iou_thres = float(np.clip(iou_thres, 0.0, 1.0))
+    sorted_items = sorted(instances, key=lambda it: float(it.get("score") or 0.0), reverse=True)
+    kept: list[dict[str, Any]] = []
+    for cand in sorted_items:
+        overlapped = False
+        for exist in kept:
+            if _bbox_iou(cand["bbox_xyxy"], exist["bbox_xyxy"]) >= iou_thres:
+                overlapped = True
+                break
+        if not overlapped:
+            kept.append(cand)
+    return kept
+
+
+def _instances_to_result(
+    instances: list[dict[str, Any]],
+    image_path: Path,
+    image_shape: tuple[int, int],
+) -> Any:
+    result = type("VisualPromptResult", (), {})()
+    result.path = str(image_path)
+    result.orig_shape = image_shape
+    result.names = {0: "object"}
+    result.boxes = type("BoxData", (), {})()
+    result.masks = type("MaskData", (), {})()
+
+    if not instances:
+        result.boxes.xyxy = np.zeros((0, 4), dtype=np.float32)
+        result.boxes.conf = np.zeros((0,), dtype=np.float32)
+        result.boxes.cls = np.zeros((0,), dtype=np.float32)
+        result.masks.xy = []
+        return result
+
+    result.boxes.xyxy = np.asarray([it["bbox_xyxy"] for it in instances], dtype=np.float32)
+    result.boxes.conf = np.asarray([float(it.get("score") or 0.0) for it in instances], dtype=np.float32)
+    result.boxes.cls = np.zeros((len(instances),), dtype=np.float32)
+    result.masks.xy = [np.asarray(it.get("segmentation") or [], dtype=np.float32) for it in instances]
+    return result
 
 
 def _resolve_reference_image(reference_image: str | Path, image_dir: str | Path) -> Path:

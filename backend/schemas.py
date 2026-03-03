@@ -57,6 +57,14 @@ class TemplateVisualBatchRequest(BaseModel):
     prompt_label: str | None = None
     exclude_paste_instance: bool = True
     paste_filter_iou: float = Field(default=0.6, ge=0.0, le=1.0)
+    sliding_window_enabled: bool = True
+    sliding_window_mode: str = "strip"  # strip | large
+    strip_overlap_ratio: float = Field(default=0.3, ge=0.0, le=0.95)
+    large_window_width: int = Field(default=1024, ge=64, le=8192)
+    large_window_height: int = Field(default=1024, ge=64, le=8192)
+    large_overlap_x_ratio: float = Field(default=0.3, ge=0.0, le=0.95)
+    large_overlap_y_ratio: float = Field(default=0.3, ge=0.0, le=0.95)
+    merge_iou: float = Field(default=0.3, ge=0.0, le=1.0)
 
 
 class OneShotVisualResponse(BaseModel):
