@@ -32,6 +32,7 @@ from starlette.background import BackgroundTask
 
 from backend.batch_runner import (
     DEFAULT_IMAGE_EXTENSIONS,
+    JobCancelledError,
     collect_images,
     process_points_batch,
     process_template_visual_batch,
@@ -190,6 +191,12 @@ async def _job_worker_loop() -> None:
     while True:
         job_id, job_type, request = await job_queue.get()
         try:
+            job = job_manager.get_job(job_id)
+            if job is None:
+                continue
+            if job.status == "cancelled":
+                _persist_job_snapshot(job_id)
+                continue
             if job_type == "text":
                 await _run_text_job(job_id, request)
             elif job_type == "points":
@@ -198,8 +205,17 @@ async def _job_worker_loop() -> None:
                 await _run_template_visual_job(job_id, request)
             else:
                 job_manager.mark_failed(job_id, f"Unknown job_type: {job_type}")
+                _persist_job_snapshot(job_id)
+        except JobCancelledError:
+            job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+            _persist_job_snapshot(job_id)
         except Exception as exc:  # noqa: BLE001
-            job_manager.mark_failed(job_id, str(exc))
+            job = job_manager.get_job(job_id)
+            if job is not None and job.status == "cancelled":
+                _persist_job_snapshot(job_id)
+            else:
+                job_manager.mark_failed(job_id, str(exc))
+                _persist_job_snapshot(job_id)
         finally:
             job_queue.task_done()
 
@@ -504,6 +520,7 @@ def _normalize_template_request(username: str, request: TemplateVisualBatchReque
 
 async def _run_text_job(job_id: str, request: TextBatchRequest) -> None:
     async with job_semaphore:
+        should_stop = lambda: job_manager.is_cancel_requested(job_id)
         try:
             images, used_recursive = await asyncio.to_thread(
                 _collect_images_with_fallback,
@@ -518,6 +535,11 @@ async def _run_text_job(job_id: str, request: TextBatchRequest) -> None:
             if not model_path.exists():
                 raise FileNotFoundError(f"Model not found: {model_path}. Put model at models/sam3.pt")
 
+            if should_stop():
+                job_manager.mark_cancelled(job_id, message="Job cancelled before start")
+                _persist_job_snapshot(job_id)
+                return
+
             job_manager.mark_running(job_id, total_images=len(images))
             _persist_job_snapshot(job_id)
             if used_recursive and not request.recursive:
@@ -531,7 +553,11 @@ async def _run_text_job(job_id: str, request: TextBatchRequest) -> None:
             def on_result(item):
                 job_manager.add_result(job_id, item)
 
-            await asyncio.to_thread(process_text_batch, request, images, model_path, on_progress, on_result)
+            await asyncio.to_thread(process_text_batch, request, images, model_path, on_progress, on_result, should_stop)
+            if should_stop():
+                job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+                _persist_job_snapshot(job_id)
+                return
             job = job_manager.get_job(job_id)
             if job and job.failed_images:
                 message = f"Job completed with {job.failed_images} failed images"
@@ -539,13 +565,20 @@ async def _run_text_job(job_id: str, request: TextBatchRequest) -> None:
                 message = "Job completed"
             job_manager.mark_completed(job_id, message=message)
             _persist_job_snapshot(job_id)
+        except JobCancelledError:
+            job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+            _persist_job_snapshot(job_id)
         except Exception as exc:  # noqa: BLE001
-            job_manager.mark_failed(job_id, str(exc))
+            if should_stop():
+                job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+            else:
+                job_manager.mark_failed(job_id, str(exc))
             _persist_job_snapshot(job_id)
 
 
 async def _run_points_job(job_id: str, request: PointsBatchRequest) -> None:
     async with job_semaphore:
+        should_stop = lambda: job_manager.is_cancel_requested(job_id)
         try:
             images, used_recursive = await asyncio.to_thread(
                 _collect_images_with_fallback,
@@ -560,6 +593,11 @@ async def _run_points_job(job_id: str, request: PointsBatchRequest) -> None:
             if not model_path.exists():
                 raise FileNotFoundError(f"Model not found: {model_path}. Put model at models/sam3.pt")
 
+            if should_stop():
+                job_manager.mark_cancelled(job_id, message="Job cancelled before start")
+                _persist_job_snapshot(job_id)
+                return
+
             job_manager.mark_running(job_id, total_images=len(images))
             _persist_job_snapshot(job_id)
             if used_recursive and not request.recursive:
@@ -573,7 +611,11 @@ async def _run_points_job(job_id: str, request: PointsBatchRequest) -> None:
             def on_result(item):
                 job_manager.add_result(job_id, item)
 
-            await asyncio.to_thread(process_points_batch, request, images, model_path, on_progress, on_result)
+            await asyncio.to_thread(process_points_batch, request, images, model_path, on_progress, on_result, should_stop)
+            if should_stop():
+                job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+                _persist_job_snapshot(job_id)
+                return
             job = job_manager.get_job(job_id)
             if job and job.failed_images:
                 message = f"Job completed with {job.failed_images} failed images"
@@ -581,13 +623,20 @@ async def _run_points_job(job_id: str, request: PointsBatchRequest) -> None:
                 message = "Job completed"
             job_manager.mark_completed(job_id, message=message)
             _persist_job_snapshot(job_id)
+        except JobCancelledError:
+            job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+            _persist_job_snapshot(job_id)
         except Exception as exc:  # noqa: BLE001
-            job_manager.mark_failed(job_id, str(exc))
+            if should_stop():
+                job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+            else:
+                job_manager.mark_failed(job_id, str(exc))
             _persist_job_snapshot(job_id)
 
 
 async def _run_template_visual_job(job_id: str, request: TemplateVisualBatchRequest) -> None:
     async with job_semaphore:
+        should_stop = lambda: job_manager.is_cancel_requested(job_id)
         try:
             images, used_recursive = await asyncio.to_thread(
                 _collect_images_with_fallback,
@@ -602,6 +651,11 @@ async def _run_template_visual_job(job_id: str, request: TemplateVisualBatchRequ
             if not model_path.exists():
                 raise FileNotFoundError(f"Model not found: {model_path}. Put model at models/sam3.pt")
 
+            if should_stop():
+                job_manager.mark_cancelled(job_id, message="Job cancelled before start")
+                _persist_job_snapshot(job_id)
+                return
+
             job_manager.mark_running(job_id, total_images=len(images))
             _persist_job_snapshot(job_id)
             if used_recursive and not request.recursive:
@@ -615,7 +669,19 @@ async def _run_template_visual_job(job_id: str, request: TemplateVisualBatchRequ
             def on_result(item):
                 job_manager.add_result(job_id, item)
 
-            await asyncio.to_thread(process_template_visual_batch, request, images, model_path, on_progress, on_result)
+            await asyncio.to_thread(
+                process_template_visual_batch,
+                request,
+                images,
+                model_path,
+                on_progress,
+                on_result,
+                should_stop,
+            )
+            if should_stop():
+                job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+                _persist_job_snapshot(job_id)
+                return
             job = job_manager.get_job(job_id)
             if job and job.failed_images:
                 message = f"Job completed with {job.failed_images} failed images"
@@ -623,8 +689,14 @@ async def _run_template_visual_job(job_id: str, request: TemplateVisualBatchRequ
                 message = "Job completed"
             job_manager.mark_completed(job_id, message=message)
             _persist_job_snapshot(job_id)
+        except JobCancelledError:
+            job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+            _persist_job_snapshot(job_id)
         except Exception as exc:  # noqa: BLE001
-            job_manager.mark_failed(job_id, str(exc))
+            if should_stop():
+                job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+            else:
+                job_manager.mark_failed(job_id, str(exc))
             _persist_job_snapshot(job_id)
 
 
@@ -1390,6 +1462,22 @@ def get_job(job_id: str, current_user: str = Depends(get_current_user)) -> JobSt
     return _job_response(job_id, current_user)
 
 
+@app.post("/api/jobs/{job_id}/stop", response_model=JobStateResponse)
+def stop_job(job_id: str, current_user: str = Depends(get_current_user)) -> JobStateResponse:
+    job = job_manager.get_job(job_id, owner=current_user)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
+
+    if job.status not in {"queued", "running", "cancelling"}:
+        raise HTTPException(status_code=400, detail=f"Job status '{job.status}' cannot be stopped")
+
+    if not job_manager.request_cancel(job_id, owner=current_user):
+        raise HTTPException(status_code=400, detail=f"Job status '{job.status}' cannot be stopped")
+
+    _persist_job_snapshot(job_id)
+    return _job_response(job_id, current_user)
+
+
 @app.get("/api/jobs", response_model=list[JobStateResponse])
 def list_jobs(current_user: str = Depends(get_current_user)) -> list[JobStateResponse]:
     _backfill_job_history_from_outputs(current_user)
@@ -1469,7 +1557,7 @@ def delete_job(
     _backfill_job_history_from_outputs(current_user)
 
     runtime_job = job_manager.get_job(job_id, owner=current_user)
-    if runtime_job is not None and runtime_job.status == "running":
+    if runtime_job is not None and runtime_job.status in {"running", "cancelling"}:
         raise HTTPException(status_code=400, detail="Running job cannot be deleted")
 
     output_dir_raw = runtime_job.output_dir if runtime_job is not None else None
@@ -1518,7 +1606,7 @@ async def ws_job_progress(websocket: WebSocket, job_id: str) -> None:
                 await websocket.send_json(jsonable_encoder(payload))
                 last_event_id = job.last_event_id
 
-            if job.status in {"completed", "failed"}:
+            if job.status in {"completed", "failed", "cancelled"}:
                 await websocket.close(code=1000)
                 return
 

@@ -15,6 +15,15 @@ from sam3_api import SAM3SegmentationAPI
 DEFAULT_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 
 
+class JobCancelledError(RuntimeError):
+    """Raised when a running batch job is cancelled by user request."""
+
+
+def _raise_if_cancelled(should_stop: Callable[[], bool] | None) -> None:
+    if should_stop is not None and should_stop():
+        raise JobCancelledError("Job cancelled by user")
+
+
 def collect_images(image_dir: str | Path, recursive: bool, image_extensions: list[str] | None = None) -> list[Path]:
     image_dir = Path(image_dir)
     if not image_dir.exists():
@@ -39,6 +48,7 @@ def process_text_batch(
     model_path: Path,
     on_progress: Callable[..., None],
     on_result: Callable[[dict[str, Any]], None],
+    should_stop: Callable[[], bool] | None = None,
 ) -> None:
     api = SAM3SegmentationAPI(
         model_path=model_path,
@@ -56,6 +66,7 @@ def process_text_batch(
     total = len(images)
     processed = skipped = failed = 0
     for idx, image_path in enumerate(images, start=1):
+        _raise_if_cancelled(should_stop)
         try:
             on_progress(
                 current_image=image_path.name,
@@ -86,6 +97,8 @@ def process_text_batch(
                     }
                 )
             processed += 1
+        except JobCancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001
             failed += 1
             on_result(
@@ -113,6 +126,7 @@ def process_points_batch(
     model_path: Path,
     on_progress: Callable[..., None],
     on_result: Callable[[dict[str, Any]], None],
+    should_stop: Callable[[], bool] | None = None,
 ) -> None:
     api = SAM3SegmentationAPI(
         model_path=model_path,
@@ -126,6 +140,7 @@ def process_points_batch(
     total = len(images)
     processed = skipped = failed = 0
     for idx, image_path in enumerate(images, start=1):
+        _raise_if_cancelled(should_stop)
         try:
             on_progress(
                 current_image=image_path.name,
@@ -153,6 +168,7 @@ def process_points_batch(
 
             grouped = _group_points_by_target(point_items)
             for target_id, prompts in grouped.items():
+                _raise_if_cancelled(should_stop)
                 points = [[p["x"], p["y"]] for p in prompts]
                 labels = [p["label"] for p in prompts]
                 results = api.predict_by_points(source=image_path, points=points, labels=labels)
@@ -186,6 +202,8 @@ def process_points_batch(
                     )
 
             processed += 1
+        except JobCancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001
             failed += 1
             on_result(
@@ -213,6 +231,7 @@ def process_template_visual_batch(
     model_path: Path,
     on_progress: Callable[..., None],
     on_result: Callable[[dict[str, Any]], None],
+    should_stop: Callable[[], bool] | None = None,
 ) -> None:
     # Keep model-side save disabled in this mode; visualization outputs are controlled explicitly below.
     api = SAM3SegmentationAPI(
@@ -279,6 +298,7 @@ def process_template_visual_batch(
     total = len(images)
     processed = skipped = failed = 0
     for idx, image_path in enumerate(images, start=1):
+        _raise_if_cancelled(should_stop)
         try:
             on_progress(
                 current_image=image_path.name,
@@ -301,6 +321,7 @@ def process_template_visual_batch(
                     reference_rgb=stitch_reference_rgb,
                     reference_bbox=stitch_reference_bbox,
                     aspect_ratio=stitch_ratio,
+                    should_stop=should_stop,
                 )
             else:
                 if request.sliding_window_enabled:
@@ -310,6 +331,7 @@ def process_template_visual_batch(
                         image_path=image_path,
                         template_rgba=template_rgba,
                         request=request,
+                        should_stop=should_stop,
                     )
                 else:
                     result, pasted_preview_img, extra_meta = _predict_template_visual_single(
@@ -384,6 +406,8 @@ def process_template_visual_batch(
                     payload
                 )
             processed += 1
+        except JobCancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001
             failed += 1
             on_result(
@@ -502,6 +526,7 @@ def _predict_template_visual_stitch(
     reference_rgb: np.ndarray,
     reference_bbox: list[int],
     aspect_ratio: float | None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> tuple[Any | None, np.ndarray, dict[str, Any]]:
     ih, iw = image.shape[:2]
     if request.sliding_window_enabled:
@@ -521,6 +546,7 @@ def _predict_template_visual_stitch(
     all_instances: list[dict[str, Any]] = []
 
     for x, y, w, h in windows:
+        _raise_if_cancelled(should_stop)
         crop = image[y:y + h, x:x + w]
         if crop.size == 0:
             continue
@@ -569,6 +595,7 @@ def _predict_template_visual_sliding(
     image_path: Path,
     template_rgba: np.ndarray,
     request: TemplateVisualBatchRequest,
+    should_stop: Callable[[], bool] | None = None,
 ) -> tuple[Any | None, np.ndarray, dict[str, Any]]:
     ih, iw = image.shape[:2]
     windows, window_meta = _build_sliding_windows(iw=iw, ih=ih, request=request, aspect_ratio=None)
@@ -577,6 +604,7 @@ def _predict_template_visual_sliding(
     all_instances: list[dict[str, Any]] = []
 
     for x, y, w, h in windows:
+        _raise_if_cancelled(should_stop)
         crop = image[y:y + h, x:x + w]
         if crop.size == 0:
             continue

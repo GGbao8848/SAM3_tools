@@ -481,13 +481,27 @@
           </h2>
 
           <div v-if="activeJob" class="flex flex-col gap-2 z-10 flex-1 min-h-0 overflow-y-auto pr-1">
-            <div class="flex justify-between items-end">
+            <div class="flex justify-between items-end gap-2">
               <div class="font-mono text-[10px] text-primary-400 truncate w-32 tracking-wider"
                 :title="activeJob.job_id">{{ activeJob.job_id }}</div>
-              <div
-                class="text-[9px] font-bold tracking-widest uppercase px-2 py-0.5 rounded bg-black/30 border border-white/10"
-                :class="{'text-cta-400 border-cta-400/30': activeJob.status==='completed', 'text-amber-400 border-amber-400/30': activeJob.status==='running', 'text-slate-400': activeJob.status==='idle', 'text-rose-400 border-rose-400/30': activeJob.status==='failed'}">
-                {{ activeJob.status }}
+              <div class="flex items-center gap-1.5">
+                <button
+                  v-if="activeJob.status === 'running' || activeJob.status === 'cancelling' || activeJob.status === 'queued'"
+                  @click="stopJob(activeJob)"
+                  :disabled="stoppingJobId === activeJob.job_id"
+                  class="text-[9px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 disabled:opacity-50 border border-amber-300/30 cursor-pointer">
+                  {{ stoppingJobId === activeJob.job_id ? '停止中...' : '停止' }}
+                </button>
+                <div
+                  class="text-[9px] font-bold tracking-widest uppercase px-2 py-0.5 rounded bg-black/30 border border-white/10"
+                  :class="{
+                    'text-cta-400 border-cta-400/30': activeJob.status==='completed',
+                    'text-amber-400 border-amber-400/30': activeJob.status==='running' || activeJob.status==='cancelling' || activeJob.status==='queued',
+                    'text-slate-300 border-slate-300/30': activeJob.status==='cancelled' || activeJob.status==='idle',
+                    'text-rose-400 border-rose-400/30': activeJob.status==='failed'
+                  }">
+                  {{ activeJob.status }}
+                </div>
               </div>
             </div>
             <div class="text-3xl font-light tracking-tight mt-1 flex items-baseline gap-1">
@@ -497,7 +511,7 @@
             </div>
             <div class="bg-black/40 h-1.5 rounded-full overflow-hidden mt-2 border border-white/5">
               <div class="h-full transition-all duration-300"
-                :class="activeJob.status === 'failed' ? 'bg-rose-500' : 'bg-primary-500 shadow-[0_0_10px_rgba(99,102,241,0.8)]'"
+                :class="(activeJob.status === 'failed' || activeJob.status === 'cancelled') ? 'bg-rose-500' : 'bg-primary-500 shadow-[0_0_10px_rgba(99,102,241,0.8)]'"
                 :style="{ width: Math.max(0, Math.min(100, activeJob.progress || 0)) + '%' }"></div>
             </div>
             <p class="text-[10px] text-primary-300/80 mt-1 font-mono truncate">{{ activeJob.message || 'Waiting for stream...' }}</p>
@@ -533,7 +547,12 @@
                     <span class="font-semibold">{{ job.job_id.slice(0, 8) }}</span>
                   </div>
                   <span class="font-medium"
-                    :class="{'text-cta-600': job.status==='completed', 'text-amber-600': job.status==='running', 'text-rose-600': job.status==='failed'}">{{
+                    :class="{
+                      'text-cta-600': job.status==='completed',
+                      'text-amber-600': job.status==='running' || job.status==='cancelling' || job.status==='queued',
+                      'text-slate-500': job.status==='cancelled',
+                      'text-rose-600': job.status==='failed'
+                    }">{{
                     job.status }}</span>
                 </div>
                 <div class="text-[9.5px] text-slate-500 truncate pl-5">{{ job.job_type }} | {{
@@ -552,12 +571,17 @@
                     class="flex-1 py-1 rounded text-[10px] font-sans font-medium transition-colors border">预测结果</button>
                 </div>
                 <div class="flex gap-2 justify-end mb-1">
+                  <button @click.stop="stopJob(job)"
+                    :disabled="(job.status !== 'running' && job.status !== 'cancelling' && job.status !== 'queued') || stoppingJobId === job.job_id"
+                    class="text-[10px] bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-700 px-2 py-1 rounded font-semibold transition-colors cursor-pointer">
+                    {{ stoppingJobId === job.job_id ? '停止中...' : '停止任务' }}
+                  </button>
                   <button @click.stop="downloadJobResult(job)" :disabled="job.status !== 'completed' || isDownloading"
                     class="text-[10px] bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-700 px-2 py-1 rounded font-semibold transition-colors cursor-pointer">
                     下载 ZIP
                   </button>
                   <button @click.stop="deleteJob(job)"
-                    :disabled="job.status === 'running' || deletingJobId === job.job_id"
+                    :disabled="job.status === 'running' || job.status === 'cancelling' || deletingJobId === job.job_id"
                     class="text-[10px] bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-600 px-2 py-1 rounded font-semibold transition-colors cursor-pointer">
                     {{ deletingJobId === job.job_id ? '删除中...' : '删除记录' }}
                   </button>
@@ -579,7 +603,7 @@
                       :base-dir="activeJob.output_dir"></lazy-image>
                   </div>
                 </div>
-                <div v-else-if="job.status === 'running'"
+                <div v-else-if="job.status === 'running' || job.status === 'cancelling'"
                   class="text-[10px] text-center text-slate-400 py-3 font-sans flex items-center justify-center gap-1.5">
                   <svg class="w-3.5 h-3.5 animate-spin text-slate-400" xmlns="http://www.w3.org/2000/svg" fill="none"
                     viewBox="0 0 24 24">
@@ -587,7 +611,7 @@
                     <path class="opacity-75" fill="currentColor"
                       d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
                     </path>
-                  </svg> 处理中...
+                  </svg> {{ job.status === 'cancelling' ? '停止中...' : '处理中...' }}
                 </div>
                 <div v-else class="text-[10px] text-center text-slate-400 py-3 font-sans">暂无结果</div>
               </div>

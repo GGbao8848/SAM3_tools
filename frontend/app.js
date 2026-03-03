@@ -112,6 +112,7 @@ const app = createApp({
         const resultViewTab = ref('pasted');
         const isDownloading = ref(false);
         const deletingJobId = ref('');
+        const stoppingJobId = ref('');
         let pollTimer = null;
         let ws = null;
 
@@ -587,8 +588,9 @@ const app = createApp({
                 const data = JSON.parse(e.data);
                 if (data && data.job_id) {
                     activeJob.value = data;
-                    if (data.status === 'completed' || data.status === 'failed') {
-                        appendLog(`Job ${data.job_id} -> ${data.status}`, data.status === 'completed' ? 'ok' : 'err');
+                    if (data.status === 'completed' || data.status === 'failed' || data.status === 'cancelled') {
+                        const logType = data.status === 'completed' ? 'ok' : (data.status === 'cancelled' ? 'warn' : 'err');
+                        appendLog(`Job ${data.job_id} -> ${data.status}`, logType);
                         refreshJobsList();
                         ws.close();
                     }
@@ -626,7 +628,7 @@ const app = createApp({
 
         const deleteJob = async (job) => {
             if (!job || !job.job_id) return;
-            if (job.status === 'running') {
+            if (job.status === 'running' || job.status === 'cancelling') {
                 appendLog('Running job cannot be deleted', 'warn');
                 return;
             }
@@ -644,6 +646,26 @@ const app = createApp({
                 appendLog(`Delete failed: ${err.message}`, 'err');
             } finally {
                 deletingJobId.value = '';
+            }
+        };
+
+        const stopJob = async (job) => {
+            if (!job || !job.job_id) return;
+            if (job.status !== 'running' && job.status !== 'cancelling' && job.status !== 'queued') return;
+            if (!confirm(`Stop job ${job.job_id.slice(0, 8)}?`)) return;
+
+            try {
+                stoppingJobId.value = job.job_id;
+                const updated = await fetchJson(`/api/jobs/${encodeURIComponent(job.job_id)}/stop`, { method: 'POST' });
+                if (activeJob.value && activeJob.value.job_id === job.job_id) {
+                    activeJob.value = updated;
+                }
+                await refreshJobsList();
+                appendLog(`Stop requested: ${job.job_id.slice(0, 8)}`, 'warn');
+            } catch (err) {
+                appendLog(`Stop failed: ${err.message}`, 'err');
+            } finally {
+                stoppingJobId.value = '';
             }
         };
 
@@ -782,7 +804,7 @@ const app = createApp({
             referenceAssets, selectedReference, selectReference, handleAssetUpload, deleteAsset,
             templateAssets, selectedTemplate,
             config,
-            jobs, activeJob, resultViewTab, toggleJob, downloadResult, downloadJobResult, deleteJob, isDownloading, deletingJobId,
+            jobs, activeJob, resultViewTab, toggleJob, downloadResult, downloadJobResult, deleteJob, stopJob, isDownloading, deletingJobId, stoppingJobId,
             autoLogs, formatTimeShort,
             mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
             singleImageUpload, loadSingleVisualImage,

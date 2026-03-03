@@ -25,6 +25,7 @@ class JobState:
     started_at: datetime | None = None
     finished_at: datetime | None = None
     error: str | None = None
+    cancel_requested: bool = False
     last_event_id: int = 0
     results: list[dict[str, Any]] = field(default_factory=list)
 
@@ -49,6 +50,7 @@ class JobState:
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "error": self.error,
+            "cancel_requested": self.cancel_requested,
             "last_event_id": self.last_event_id,
             "results": self.results,
         }
@@ -97,6 +99,8 @@ class JobManager:
             job = self._jobs[job_id]
             job.status = "running"
             job.message = "Job running"
+            job.error = None
+            job.cancel_requested = False
             job.total_images = total_images
             job.started_at = datetime.utcnow()
             job.bump()
@@ -140,6 +144,7 @@ class JobManager:
             job.status = "completed"
             job.message = message
             job.progress = 100.0
+            job.cancel_requested = False
             job.finished_at = datetime.utcnow()
             job.current_image = None
             job.bump()
@@ -150,6 +155,50 @@ class JobManager:
             job.status = "failed"
             job.error = error
             job.message = "Job failed"
+            job.cancel_requested = False
             job.finished_at = datetime.utcnow()
             job.current_image = None
+            job.bump()
+
+    def request_cancel(self, job_id: str, owner: str | None = None) -> bool:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return False
+            if owner is not None and job.owner != owner:
+                return False
+
+            if job.status in {"completed", "failed", "cancelled"}:
+                return False
+            if job.cancel_requested:
+                return True
+
+            job.cancel_requested = True
+            if job.status == "queued":
+                job.status = "cancelled"
+                job.message = "Job cancelled before start"
+                job.cancel_requested = False
+                job.current_image = None
+                job.finished_at = datetime.utcnow()
+            elif job.status == "running":
+                job.status = "cancelling"
+                job.message = "Stop requested, cancelling..."
+            else:
+                job.message = "Stop requested"
+            job.bump()
+            return True
+
+    def is_cancel_requested(self, job_id: str) -> bool:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return bool(job.cancel_requested) if job is not None else False
+
+    def mark_cancelled(self, job_id: str, message: str = "Job cancelled") -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            job.status = "cancelled"
+            job.message = message
+            job.cancel_requested = False
+            job.current_image = None
+            job.finished_at = datetime.utcnow()
             job.bump()
