@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 import cv2
 import numpy as np
+from PIL import Image
 
 from backend.schemas import PointPrompt, PointsBatchRequest, TemplateVisualBatchRequest, TextBatchRequest
 from sam3_api import SAM3SegmentationAPI
@@ -221,27 +222,53 @@ def process_template_visual_batch(
         half=request.half,
         save_visualization=False,
     )
-    has_template_image = bool((request.template_image or "").strip())
-    if has_template_image:
-        template_path = _resolve_template_image(request.template_image or "", request.image_dir)
-        template_rgba, template_bbox = _load_template_rgba(template_path)
-        template_meta = {
-            "template_mode": "template_image",
-            "template_image": str(template_path),
-            "template_bbox_xyxy": template_bbox,
-        }
-    else:
+    prompt_mode = str(request.template_prompt_mode or "paste").strip().lower()
+    if prompt_mode not in {"paste", "stitch"}:
+        prompt_mode = "paste"
+
+    template_rgba: np.ndarray | None = None
+    stitch_reference_rgb: np.ndarray | None = None
+    stitch_reference_bbox: list[int] | None = None
+    stitch_ratio: float | None = None
+
+    if prompt_mode == "stitch":
         reference_path = _resolve_reference_image(request.reference_image or "", request.image_dir)
         example_bbox = [float(v) for v in (request.example_bbox or [])]
-        template_rgba, template_bbox = _extract_template_rgba(api, reference_path, example_bbox)
+        stitch_reference_rgb, stitch_reference_bbox = _load_stitch_reference(reference_path, example_bbox)
+        rh, rw = stitch_reference_rgb.shape[:2]
+        stitch_ratio = float(rw) / float(max(1, rh))
         template_meta = {
-            "template_mode": "reference_bbox",
+            "template_mode": "stitch_reference",
+            "template_prompt_mode": "stitch",
             "reference_image": str(reference_path),
-            "reference_example_bbox_xyxy": example_bbox,
-            "template_bbox_xyxy": template_bbox,
+            "reference_example_bbox_xyxy": stitch_reference_bbox,
+            "reference_image_size": [int(rw), int(rh)],
         }
+    else:
+        has_template_image = bool((request.template_image or "").strip())
+        if has_template_image:
+            template_path = _resolve_template_image(request.template_image or "", request.image_dir)
+            template_rgba, template_bbox = _load_template_rgba(template_path)
+            template_meta = {
+                "template_mode": "template_image",
+                "template_prompt_mode": "paste",
+                "template_image": str(template_path),
+                "template_bbox_xyxy": template_bbox,
+            }
+        else:
+            reference_path = _resolve_reference_image(request.reference_image or "", request.image_dir)
+            example_bbox = [float(v) for v in (request.example_bbox or [])]
+            template_rgba, template_bbox = _extract_template_rgba(api, reference_path, example_bbox)
+            template_meta = {
+                "template_mode": "reference_bbox",
+                "template_prompt_mode": "paste",
+                "reference_image": str(reference_path),
+                "reference_example_bbox_xyxy": example_bbox,
+                "template_bbox_xyxy": template_bbox,
+            }
     prompt_label = (request.prompt_label or "").strip()
     default_label = prompt_label or "object"
+    prompt_type_tag = "template_visual_stitch" if prompt_mode == "stitch" else "template_visual_paste"
 
     pasted_preview_dir = Path(request.output_dir) / "_template_pasted_preview"
     if request.save_visualization:
@@ -261,25 +288,36 @@ def process_template_visual_batch(
                 progress=((idx - 1) / total) * 100.0 if total else 0.0,
                 message=f"Running template visual prompt on {image_path.name}",
             )
-            image = cv2.imread(str(image_path))
+            image = _read_image_with_pillow(image_path) if prompt_mode == "stitch" else cv2.imread(str(image_path))
             if image is None:
                 raise ValueError(f"Failed to read image: {image_path}")
 
-            if request.sliding_window_enabled:
-                result, pasted_preview_img, extra_meta = _predict_template_visual_sliding(
+            if prompt_mode == "stitch":
+                result, pasted_preview_img, extra_meta = _predict_template_visual_stitch(
                     api=api,
                     image=image,
                     image_path=image_path,
-                    template_rgba=template_rgba,
                     request=request,
+                    reference_rgb=stitch_reference_rgb,
+                    reference_bbox=stitch_reference_bbox,
+                    aspect_ratio=stitch_ratio,
                 )
             else:
-                result, pasted_preview_img, extra_meta = _predict_template_visual_single(
-                    api=api,
-                    image=image,
-                    template_rgba=template_rgba,
-                    request=request,
-                )
+                if request.sliding_window_enabled:
+                    result, pasted_preview_img, extra_meta = _predict_template_visual_sliding(
+                        api=api,
+                        image=image,
+                        image_path=image_path,
+                        template_rgba=template_rgba,
+                        request=request,
+                    )
+                else:
+                    result, pasted_preview_img, extra_meta = _predict_template_visual_single(
+                        api=api,
+                        image=image,
+                        template_rgba=template_rgba,
+                        request=request,
+                    )
 
             num_instances = _result_instance_count(result) if result is not None else 0
             if num_instances <= 0:
@@ -295,7 +333,7 @@ def process_template_visual_batch(
                     "image_path": str(image_path),
                     "skipped": True,
                     "reason": "No target predicted on this image",
-                    "prompt_type": "template_visual_paste",
+                    "prompt_type": prompt_type_tag,
                 }
                 if pasted_preview_path is not None:
                     payload["pasted_preview_path"] = pasted_preview_path
@@ -310,7 +348,7 @@ def process_template_visual_batch(
                 force_default_label=True,
                 output_stem=output_stem,
                 meta={
-                    "prompt_type": "template_visual_paste",
+                    "prompt_type": prompt_type_tag,
                     **template_meta,
                     **extra_meta,
                 },
@@ -336,7 +374,7 @@ def process_template_visual_batch(
                     "xml_path": str(item.xml_path),
                     "json_path": str(item.json_path),
                     "num_instances": item.num_instances,
-                    "prompt_type": "template_visual_paste",
+                    "prompt_type": prompt_type_tag,
                 }
                 if pasted_preview_path is not None:
                     payload["pasted_preview_path"] = pasted_preview_path
@@ -353,7 +391,7 @@ def process_template_visual_batch(
                     "image_name": image_path.name,
                     "image_path": str(image_path),
                     "error": str(exc),
-                    "prompt_type": "template_visual_paste",
+                    "prompt_type": prompt_type_tag,
                 }
             )
         finally:
@@ -397,6 +435,134 @@ def _predict_template_visual_single(
     }
 
 
+def _read_image_with_pillow(image_path: Path) -> np.ndarray:
+    with Image.open(image_path) as img:
+        rgb = img.convert("RGB")
+        rgb_np = np.asarray(rgb, dtype=np.uint8)
+    return cv2.cvtColor(rgb_np, cv2.COLOR_RGB2BGR)
+
+
+def _load_stitch_reference(reference_path: Path, example_bbox: list[float]) -> tuple[np.ndarray, list[int]]:
+    with Image.open(reference_path) as img:
+        rgb = img.convert("RGB")
+        rgb_np = np.asarray(rgb, dtype=np.uint8)
+
+    h, w = rgb_np.shape[:2]
+    x1, y1, x2, y2 = [int(round(v)) for v in example_bbox]
+    x1 = max(0, min(w - 1, x1))
+    y1 = max(0, min(h - 1, y1))
+    x2 = max(0, min(w - 1, x2))
+    y2 = max(0, min(h - 1, y2))
+    if x2 <= x1 or y2 <= y1:
+        raise ValueError(f"Invalid example bbox for stitch mode: {example_bbox}")
+    return rgb_np, [x1, y1, x2, y2]
+
+
+def _build_stitch_canvas_with_pillow(reference_rgb: np.ndarray, crop_bgr: np.ndarray) -> tuple[np.ndarray, int]:
+    ref_img = Image.fromarray(reference_rgb, mode="RGB")
+    crop_rgb = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2RGB)
+    crop_img = Image.fromarray(crop_rgb, mode="RGB")
+
+    width = max(ref_img.width, crop_img.width)
+    height = ref_img.height + crop_img.height
+    stitched = Image.new("RGB", (width, height), (0, 0, 0))
+    stitched.paste(ref_img, (0, 0))
+    stitched.paste(crop_img, (0, ref_img.height))
+
+    stitched_rgb = np.asarray(stitched, dtype=np.uint8)
+    stitched_bgr = cv2.cvtColor(stitched_rgb, cv2.COLOR_RGB2BGR)
+    return stitched_bgr, ref_img.height
+
+
+def _extract_instances_from_stitch_result(
+    result: Any,
+    target_offset_y: int,
+    target_w: int,
+    target_h: int,
+) -> list[dict[str, Any]]:
+    instances = _result_to_instances(result)
+    if not instances:
+        return []
+
+    filtered: list[dict[str, Any]] = []
+    for inst in instances:
+        x1, y1, x2, y2 = [float(v) for v in inst["bbox_xyxy"]]
+        if y2 <= float(target_offset_y):
+            continue
+        filtered.append(inst)
+
+    return _shift_and_clip_instances(filtered, dx=0, dy=-int(target_offset_y), image_w=target_w, image_h=target_h)
+
+
+def _predict_template_visual_stitch(
+    api: SAM3SegmentationAPI,
+    image: np.ndarray,
+    image_path: Path,
+    request: TemplateVisualBatchRequest,
+    reference_rgb: np.ndarray,
+    reference_bbox: list[int],
+    aspect_ratio: float | None,
+) -> tuple[Any | None, np.ndarray, dict[str, Any]]:
+    ih, iw = image.shape[:2]
+    if request.sliding_window_enabled:
+        windows, window_meta = _build_sliding_windows(iw=iw, ih=ih, request=request, aspect_ratio=aspect_ratio)
+    else:
+        windows = [(0, 0, iw, ih)]
+        window_meta = {
+            "mode": "full",
+            "window_width": int(iw),
+            "window_height": int(ih),
+            "step_x": int(iw),
+            "step_y": int(ih),
+            "aspect_ratio_locked": bool(aspect_ratio),
+        }
+
+    preview_img = image.copy()
+    all_instances: list[dict[str, Any]] = []
+
+    for x, y, w, h in windows:
+        crop = image[y:y + h, x:x + w]
+        if crop.size == 0:
+            continue
+
+        stitched_bgr, target_offset_y = _build_stitch_canvas_with_pillow(reference_rgb, crop)
+        results = api.predict_by_visual_example(source=stitched_bgr, bbox=reference_bbox)
+        if not results:
+            continue
+
+        local_instances = _extract_instances_from_stitch_result(
+            result=results[0],
+            target_offset_y=target_offset_y,
+            target_w=w,
+            target_h=h,
+        )
+        if not local_instances:
+            continue
+        global_instances = _shift_and_clip_instances(local_instances, dx=x, dy=y, image_w=iw, image_h=ih)
+        all_instances.extend(global_instances)
+
+    merged_instances = _dedupe_instances_by_iou(all_instances, request.merge_iou)
+    merged_result = _instances_to_result(merged_instances, image_path=image_path, image_shape=(ih, iw))
+
+    meta = {
+        "sliding_window_enabled": bool(request.sliding_window_enabled),
+        "merge_iou": float(request.merge_iou),
+        "stitch": {
+            "enabled": True,
+            "reference_bbox_xyxy": [int(v) for v in reference_bbox],
+            "reference_image_size": [int(reference_rgb.shape[1]), int(reference_rgb.shape[0])],
+            "window_count": len(windows),
+            "raw_instances": len(all_instances),
+            "merged_instances": len(merged_instances),
+            "aspect_ratio_locked": bool(aspect_ratio),
+            **window_meta,
+        },
+    }
+    if not merged_instances:
+        return None, preview_img, meta
+    return merged_result, preview_img, meta
+
+
 def _predict_template_visual_sliding(
     api: SAM3SegmentationAPI,
     image: np.ndarray,
@@ -405,7 +571,7 @@ def _predict_template_visual_sliding(
     request: TemplateVisualBatchRequest,
 ) -> tuple[Any | None, np.ndarray, dict[str, Any]]:
     ih, iw = image.shape[:2]
-    windows, window_meta = _build_sliding_windows(iw=iw, ih=ih, request=request)
+    windows, window_meta = _build_sliding_windows(iw=iw, ih=ih, request=request, aspect_ratio=None)
 
     pasted_canvas = image.copy()
     all_instances: list[dict[str, Any]] = []
@@ -453,7 +619,12 @@ def _predict_template_visual_sliding(
     return merged_result, pasted_canvas, meta
 
 
-def _build_sliding_windows(iw: int, ih: int, request: TemplateVisualBatchRequest) -> tuple[list[tuple[int, int, int, int]], dict[str, Any]]:
+def _build_sliding_windows(
+    iw: int,
+    ih: int,
+    request: TemplateVisualBatchRequest,
+    aspect_ratio: float | None = None,
+) -> tuple[list[tuple[int, int, int, int]], dict[str, Any]]:
     mode = str(request.sliding_window_mode or "strip").strip().lower()
     if mode not in {"strip", "large"}:
         mode = "strip"
@@ -461,7 +632,10 @@ def _build_sliding_windows(iw: int, ih: int, request: TemplateVisualBatchRequest
     windows: list[tuple[int, int, int, int]] = []
     if mode == "strip":
         win_h = max(1, ih)
-        win_w = max(1, min(ih, iw))
+        if aspect_ratio and aspect_ratio > 0:
+            win_w = max(1, min(int(round(win_h * aspect_ratio)), iw))
+        else:
+            win_w = max(1, min(ih, iw))
         xs, step_x = _axis_starts(total=iw, win=win_w, overlap_ratio=request.strip_overlap_ratio)
         for x in xs:
             windows.append((x, 0, win_w, win_h))
@@ -472,11 +646,24 @@ def _build_sliding_windows(iw: int, ih: int, request: TemplateVisualBatchRequest
             "overlap_x_ratio": float(request.strip_overlap_ratio),
             "step_x": int(step_x),
             "step_y": int(win_h),
+            "aspect_ratio_locked": bool(aspect_ratio),
         }
         return windows, meta
 
-    win_w = max(1, min(int(request.large_window_width), iw))
-    win_h = max(1, min(int(request.large_window_height), ih))
+    req_w = max(1, min(int(request.large_window_width), iw))
+    req_h = max(1, min(int(request.large_window_height), ih))
+    if aspect_ratio and aspect_ratio > 0:
+        win_w = req_w
+        win_h = int(round(win_w / aspect_ratio))
+        if win_h > req_h:
+            win_h = req_h
+            win_w = int(round(win_h * aspect_ratio))
+        win_w = max(1, min(win_w, iw))
+        win_h = max(1, min(win_h, ih))
+    else:
+        win_w = req_w
+        win_h = req_h
+
     xs, step_x = _axis_starts(total=iw, win=win_w, overlap_ratio=request.large_overlap_x_ratio)
     ys, step_y = _axis_starts(total=ih, win=win_h, overlap_ratio=request.large_overlap_y_ratio)
     for y in ys:
@@ -490,6 +677,7 @@ def _build_sliding_windows(iw: int, ih: int, request: TemplateVisualBatchRequest
         "overlap_y_ratio": float(request.large_overlap_y_ratio),
         "step_x": int(step_x),
         "step_y": int(step_y),
+        "aspect_ratio_locked": bool(aspect_ratio),
     }
     return windows, meta
 

@@ -78,6 +78,7 @@ const app = createApp({
         const config = ref({
             conf: 0.4,
             prompt_label: 'object',
+            template_prompt_mode: 'paste', // paste | stitch
             paste_x: 8,
             paste_y: 8,
             paste_filter_iou: 0.60,
@@ -151,7 +152,12 @@ const app = createApp({
         const canSubmit = computed(() => {
             if (activeTab.value === 'visual') return canvasImageLoaded.value && activeBox.value;
             if (!selectedDatasets.value.length) return false;
-            if (activeTab.value === 'template') return selectedTemplate.value || (selectedReference.value && activeBox.value);
+            if (activeTab.value === 'template') {
+                if (config.value.template_prompt_mode === 'stitch') {
+                    return selectedReference.value && activeBox.value;
+                }
+                return selectedTemplate.value || (selectedReference.value && activeBox.value);
+            }
             if (activeTab.value === 'text') return config.value.prompt.trim().length > 0;
             return true; // For points
         });
@@ -684,7 +690,16 @@ const app = createApp({
 
                     let endpoint = '';
                     if (mode === 'template') {
-                        if (selectedTemplate.value) {
+                        payload.template_prompt_mode = config.value.template_prompt_mode;
+                        if (config.value.template_prompt_mode === 'stitch') {
+                            if (!selectedReference.value || !activeBox.value) throw new Error("Stitch mode requires reference image with bounding box");
+                            const x1 = Math.round(activeBox.value.x1 * canvasScale.x);
+                            const y1 = Math.round(activeBox.value.y1 * canvasScale.y);
+                            const x2 = Math.round(activeBox.value.x2 * canvasScale.x);
+                            const y2 = Math.round(activeBox.value.y2 * canvasScale.y);
+                            payload.reference_image = selectedReference.value;
+                            payload.example_bbox = [x1, y1, x2, y2];
+                        } else if (selectedTemplate.value) {
                             payload.template_image = selectedTemplate.value;
                         } else {
                             if (!selectedReference.value || !activeBox.value) throw new Error("Need template image, OR reference image with bounding box");

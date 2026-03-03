@@ -1220,20 +1220,34 @@ async def create_template_visual_job(
     request: TemplateVisualBatchRequest,
     current_user: str = Depends(get_current_user),
 ) -> JobCreateResponse:
+    prompt_mode = str(request.template_prompt_mode or "paste").strip().lower()
+    if prompt_mode not in {"paste", "stitch"}:
+        raise HTTPException(status_code=400, detail="template_prompt_mode must be one of: paste, stitch")
+    request.template_prompt_mode = prompt_mode
+
     has_template_image = bool((request.template_image or "").strip())
     has_reference = bool((request.reference_image or "").strip())
     has_bbox = request.example_bbox is not None
 
-    if not has_template_image:
+    if prompt_mode == "stitch":
         if not has_reference or not has_bbox:
             raise HTTPException(
                 status_code=400,
-                detail="Provide template_image, or provide both reference_image and example_bbox",
+                detail="stitch mode requires both reference_image and example_bbox",
             )
         if len(request.example_bbox or []) != 4:
             raise HTTPException(status_code=400, detail="example_bbox must contain 4 numbers: [x1, y1, x2, y2]")
-    elif has_bbox and len(request.example_bbox or []) != 4:
-        raise HTTPException(status_code=400, detail="example_bbox must contain 4 numbers: [x1, y1, x2, y2]")
+    else:
+        if not has_template_image:
+            if not has_reference or not has_bbox:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Provide template_image, or provide both reference_image and example_bbox",
+                )
+            if len(request.example_bbox or []) != 4:
+                raise HTTPException(status_code=400, detail="example_bbox must contain 4 numbers: [x1, y1, x2, y2]")
+        elif has_bbox and len(request.example_bbox or []) != 4:
+            raise HTTPException(status_code=400, detail="example_bbox must contain 4 numbers: [x1, y1, x2, y2]")
 
     if request.paste_filter_iou < 0.0 or request.paste_filter_iou > 1.0:
         raise HTTPException(status_code=400, detail="paste_filter_iou must be in [0, 1]")

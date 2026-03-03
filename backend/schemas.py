@@ -41,6 +41,7 @@ class PointsBatchRequest(BaseModel):
 
 
 class TemplateVisualBatchRequest(BaseModel):
+    template_prompt_mode: str = "paste"  # paste | stitch
     image_dir: str
     output_dir: str | None = None
     template_image: str | None = None

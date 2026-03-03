@@ -281,6 +281,15 @@
                   class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
               </label>
               <template v-if="activeTab === 'template'">
+                <label class="flex flex-col gap-1 md:col-span-2">
+                  <span class="text-slate-500 font-medium">模板提示模式</span>
+                  <select v-model="config.template_prompt_mode"
+                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
+                    <option value="paste">贴图模式（当前默认）</option>
+                    <option value="stitch">拼图模式（示例图 + 待标注图上下拼接）</option>
+                  </select>
+                </label>
+                <template v-if="config.template_prompt_mode === 'paste'">
                 <label class="flex flex-col gap-1">
                   <span class="text-slate-500 font-medium">Paste X Offset</span>
                   <input type="number" v-model.number="config.paste_x"
@@ -296,6 +305,7 @@
                   <input type="number" v-model.number="config.paste_filter_iou" step="0.01" min="0" max="1"
                     class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
                 </label>
+                </template>
                 <label class="flex items-center gap-2 md:col-span-2">
                   <input type="checkbox" v-model="config.sliding_window_enabled"
                     class="w-3.5 h-3.5 text-primary-600 rounded">
@@ -356,10 +366,13 @@
                     class="w-3.5 h-3.5 text-primary-600 rounded">
                   <span class="text-slate-600 font-medium">保存预测结果图像</span>
                 </label>
-                <label class="flex items-center gap-2 md:col-span-2">
+                <label v-if="config.template_prompt_mode === 'paste'" class="flex items-center gap-2 md:col-span-2">
                   <input type="checkbox" v-model="config.exclude_paste_instance"
                     class="w-3.5 h-3.5 text-primary-600 rounded">
                   <span class="text-slate-600 font-medium">自动过滤贴图本体实例</span>
+                </label>
+                <label v-if="config.template_prompt_mode === 'stitch'" class="flex items-center gap-2 md:col-span-2">
+                  <span class="text-slate-500 font-medium">拼图模式说明：使用示例图与待标注图上下拼接，不会遮挡目标。</span>
                 </label>
               </template>
               <label class="flex items-center gap-2 md:col-span-2 pt-5">
