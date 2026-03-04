@@ -149,6 +149,26 @@ curl -X POST "http://127.0.0.1:8000/api/oneshot/visual" \
   -F "conf=0.25"
 ```
 
+### 1.1) Reference 示例预览与一键保存 Patch
+`POST /api/oneshot/reference_preview`
+
+请求示例：
+```json
+{
+  "reference_image": "tmp/uploads/template_reference/example_xxx.jpg",
+  "example_bbox": [120, 80, 260, 340],
+  "conf": 0.25,
+  "generation_scope": "selected",
+  "save_to_patch_assets": true,
+  "patch_prefix": "patch"
+}
+```
+
+说明：
+- `generation_scope=selected`：仅生成与示例框最匹配的单个实例。
+- `generation_scope=all`：生成当前阈值下全部实例。
+- `save_to_patch_assets=true` 时会直接写入 `tmp/uploads/template_patch/`，前端会自动刷新并可直接多选用于模板任务。
+
 ---
 
 ### 2) 文本提示批量任务
@@ -174,7 +194,10 @@ curl -X POST "http://127.0.0.1:8000/api/oneshot/visual" \
 ```json
 {
   "image_dir": "datasets/myset_xxx/files",
-  "template_image": "datasets/myset_xxx/files/template.png",
+  "template_images": [
+    "tmp/uploads/template_patch/patch_a.png",
+    "tmp/uploads/template_patch/patch_b.png"
+  ],
   "reference_image": "datasets/myset_xxx/files/example.jpg",
   "example_bbox": [120, 80, 260, 340],
   "paste_x": 8,
@@ -188,7 +211,8 @@ curl -X POST "http://127.0.0.1:8000/api/oneshot/visual" \
 ```
 
 说明：
-- `template_image` 可选。填写后优先使用该扣图（建议 PNG 透明底），无需 `reference_image/example_bbox`。
+- `template_images`（新）可选。可一次传入多个 Patch Assets，后端会自动布局并确保素材之间不重叠。
+- `template_image` 仍可用（单素材）。`template_images` 与 `template_image` 都为空时，才会回退用 `reference_image/example_bbox` 生成模板。
 - `reference_image` 可写绝对路径，或相对 `image_dir` 的文件名。
 - 模板任务输出目录由系统自动分配并托管，用户无需填写。
 - 前端模板页支持“示例图/扣图”拖拽上传，上传后会自动回填路径并显示预览（示例图会自动加载到画布）。

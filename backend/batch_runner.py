@@ -245,7 +245,7 @@ def process_template_visual_batch(
     if prompt_mode not in {"paste", "stitch"}:
         prompt_mode = "paste"
 
-    template_rgba: np.ndarray | None = None
+    template_rgba_list: list[np.ndarray] = []
     stitch_reference_rgb: np.ndarray | None = None
     stitch_reference_bbox: list[int] | None = None
     stitch_ratio: float | None = None
@@ -264,26 +264,52 @@ def process_template_visual_batch(
             "reference_image_size": [int(rw), int(rh)],
         }
     else:
+        template_images = [str(v).strip() for v in (request.template_images or []) if str(v).strip()]
         has_template_image = bool((request.template_image or "").strip())
-        if has_template_image:
+        if template_images:
+            template_paths = [_resolve_template_image(v, request.image_dir) for v in template_images]
+            loaded_templates = []
+            for template_path in template_paths:
+                rgba, bbox = _load_template_rgba(template_path)
+                loaded_templates.append(
+                    {
+                        "path": str(template_path),
+                        "rgba": rgba,
+                        "bbox": bbox,
+                    }
+                )
+            template_rgba_list = [item["rgba"] for item in loaded_templates]
+            template_meta = {
+                "template_mode": "template_images",
+                "template_prompt_mode": "paste",
+                "template_images": [item["path"] for item in loaded_templates],
+                "template_bboxes_xyxy": [item["bbox"] for item in loaded_templates],
+                "template_count": len(loaded_templates),
+            }
+        elif has_template_image:
             template_path = _resolve_template_image(request.template_image or "", request.image_dir)
             template_rgba, template_bbox = _load_template_rgba(template_path)
+            template_rgba_list = [template_rgba]
             template_meta = {
                 "template_mode": "template_image",
                 "template_prompt_mode": "paste",
                 "template_image": str(template_path),
+                "template_images": [str(template_path)],
                 "template_bbox_xyxy": template_bbox,
+                "template_count": 1,
             }
         else:
             reference_path = _resolve_reference_image(request.reference_image or "", request.image_dir)
             example_bbox = [float(v) for v in (request.example_bbox or [])]
             template_rgba, template_bbox = _extract_template_rgba(api, reference_path, example_bbox)
+            template_rgba_list = [template_rgba]
             template_meta = {
                 "template_mode": "reference_bbox",
                 "template_prompt_mode": "paste",
                 "reference_image": str(reference_path),
                 "reference_example_bbox_xyxy": example_bbox,
                 "template_bbox_xyxy": template_bbox,
+                "template_count": 1,
             }
     prompt_label = (request.prompt_label or "").strip()
     default_label = prompt_label or "object"
@@ -329,7 +355,7 @@ def process_template_visual_batch(
                         api=api,
                         image=image,
                         image_path=image_path,
-                        template_rgba=template_rgba,
+                        template_rgba_list=template_rgba_list,
                         request=request,
                         should_stop=should_stop,
                     )
@@ -337,7 +363,7 @@ def process_template_visual_batch(
                     result, pasted_preview_img, extra_meta = _predict_template_visual_single(
                         api=api,
                         image=image,
-                        template_rgba=template_rgba,
+                        template_rgba_list=template_rgba_list,
                         request=request,
                     )
 
@@ -432,28 +458,35 @@ def process_template_visual_batch(
 def _predict_template_visual_single(
     api: SAM3SegmentationAPI,
     image: np.ndarray,
-    template_rgba: np.ndarray,
+    template_rgba_list: list[np.ndarray],
     request: TemplateVisualBatchRequest,
 ) -> tuple[Any | None, np.ndarray, dict[str, Any]]:
-    pasted_image, pasted_bbox = _paste_rgba(image, template_rgba, request.paste_x, request.paste_y)
-    results = api.predict_by_visual_example(source=pasted_image, bbox=pasted_bbox)
+    pasted_image, pasted_bboxes = _paste_rgba_sequence(image, template_rgba_list, request.paste_x, request.paste_y)
+    prompt_bbox: list[int] | list[list[int]]
+    if len(pasted_bboxes) == 1:
+        prompt_bbox = pasted_bboxes[0]
+    else:
+        prompt_bbox = pasted_bboxes
+    results = api.predict_by_visual_example(source=pasted_image, bbox=prompt_bbox)
     if not results:
         return None, pasted_image, {
             "sliding_window_enabled": False,
-            "pasted_bbox_xyxy": pasted_bbox,
+            "pasted_bboxes_xyxy": pasted_bboxes,
             "paste_xy": [int(request.paste_x), int(request.paste_y)],
+            "template_count": len(pasted_bboxes),
             "exclude_paste_instance": bool(request.exclude_paste_instance),
             "paste_filter_iou": float(request.paste_filter_iou),
         }
 
     result = results[0]
     if request.exclude_paste_instance:
-        result = _filter_pasted_instance_from_result(result, pasted_bbox, request.paste_filter_iou)
+        result = _filter_pasted_instances_from_result(result, pasted_bboxes, request.paste_filter_iou)
 
     return result, pasted_image, {
         "sliding_window_enabled": False,
-        "pasted_bbox_xyxy": pasted_bbox,
+        "pasted_bboxes_xyxy": pasted_bboxes,
         "paste_xy": [int(request.paste_x), int(request.paste_y)],
+        "template_count": len(pasted_bboxes),
         "exclude_paste_instance": bool(request.exclude_paste_instance),
         "paste_filter_iou": float(request.paste_filter_iou),
     }
@@ -593,7 +626,7 @@ def _predict_template_visual_sliding(
     api: SAM3SegmentationAPI,
     image: np.ndarray,
     image_path: Path,
-    template_rgba: np.ndarray,
+    template_rgba_list: list[np.ndarray],
     request: TemplateVisualBatchRequest,
     should_stop: Callable[[], bool] | None = None,
 ) -> tuple[Any | None, np.ndarray, dict[str, Any]]:
@@ -609,16 +642,21 @@ def _predict_template_visual_sliding(
         if crop.size == 0:
             continue
 
-        pasted_crop, pasted_bbox_local = _paste_rgba(crop, template_rgba, request.paste_x, request.paste_y)
+        pasted_crop, pasted_bboxes_local = _paste_rgba_sequence(crop, template_rgba_list, request.paste_x, request.paste_y)
         pasted_canvas[y:y + h, x:x + w] = pasted_crop
 
-        results = api.predict_by_visual_example(source=pasted_crop, bbox=pasted_bbox_local)
+        prompt_bbox: list[int] | list[list[int]]
+        if len(pasted_bboxes_local) == 1:
+            prompt_bbox = pasted_bboxes_local[0]
+        else:
+            prompt_bbox = pasted_bboxes_local
+        results = api.predict_by_visual_example(source=pasted_crop, bbox=prompt_bbox)
         if not results:
             continue
 
         result = results[0]
         if request.exclude_paste_instance:
-            result = _filter_pasted_instance_from_result(result, pasted_bbox_local, request.paste_filter_iou)
+            result = _filter_pasted_instances_from_result(result, pasted_bboxes_local, request.paste_filter_iou)
 
         local_instances = _result_to_instances(result)
         if not local_instances:
@@ -632,6 +670,7 @@ def _predict_template_visual_sliding(
     meta = {
         "sliding_window_enabled": True,
         "paste_xy": [int(request.paste_x), int(request.paste_y)],
+        "template_count": len(template_rgba_list),
         "exclude_paste_instance": bool(request.exclude_paste_instance),
         "paste_filter_iou": float(request.paste_filter_iou),
         "merge_iou": float(request.merge_iou),
@@ -1023,6 +1062,63 @@ def _paste_rgba(image: np.ndarray, patch_rgba: np.ndarray, paste_x: int, paste_y
     return out, [x1, y1, x2, y2]
 
 
+def _boxes_overlap(a: list[int], b: list[int]) -> bool:
+    ax1, ay1, ax2, ay2 = a
+    bx1, by1, bx2, by2 = b
+    return (ax1 < bx2) and (ax2 > bx1) and (ay1 < by2) and (ay2 > by1)
+
+
+def _paste_rgba_sequence(
+    image: np.ndarray,
+    patches_rgba: list[np.ndarray],
+    paste_x: int,
+    paste_y: int,
+    gap: int = 4,
+) -> tuple[np.ndarray, list[list[int]]]:
+    if not patches_rgba:
+        raise ValueError("No template patches available for paste mode")
+
+    out = image.copy()
+    ih, iw = out.shape[:2]
+    x0 = max(0, int(round(paste_x)))
+    y0 = max(0, int(round(paste_y)))
+    cur_x = x0
+    cur_y = y0
+    row_h = 0
+    placed_bboxes: list[list[int]] = []
+
+    for idx, patch in enumerate(patches_rgba):
+        if patch is None or patch.ndim < 3 or patch.shape[2] < 4:
+            raise ValueError(f"Invalid template patch at index {idx}")
+
+        ph, pw = patch.shape[:2]
+        if ph <= 0 or pw <= 0:
+            raise ValueError(f"Invalid template size at index {idx}: {pw}x{ph}")
+        if pw > iw or ph > ih:
+            raise ValueError(f"Template patch is larger than target image at index {idx}: {pw}x{ph}")
+
+        if cur_x + pw > iw:
+            cur_x = x0 if (x0 + pw <= iw) else 0
+            cur_y += row_h + max(0, int(gap))
+            row_h = 0
+
+        if cur_x + pw > iw:
+            raise ValueError("Insufficient horizontal space to paste template patch")
+        if cur_y + ph > ih:
+            raise ValueError("Insufficient space to paste all template patches without overlap")
+
+        out, bbox = _paste_rgba(out, patch, cur_x, cur_y)
+        for prev in placed_bboxes:
+            if _boxes_overlap(prev, bbox):
+                raise ValueError("Template patch overlap detected during auto layout")
+        placed_bboxes.append(bbox)
+
+        cur_x = bbox[2] + max(0, int(gap))
+        row_h = max(row_h, bbox[3] - bbox[1])
+
+    return out, placed_bboxes
+
+
 def _slice_like(data: Any, indices: list[int]) -> Any:
     if data is None:
         return None
@@ -1043,7 +1139,9 @@ def _empty_like(data: Any) -> Any:
         return arr[:0]
 
 
-def _filter_pasted_instance_from_result(result: Any, pasted_bbox: list[int], iou_thres: float) -> Any:
+def _filter_pasted_instances_from_result(result: Any, pasted_bboxes: list[list[int]], iou_thres: float) -> Any:
+    if not pasted_bboxes:
+        return result
     boxes = getattr(result, "boxes", None)
     masks = getattr(result, "masks", None)
     xyxy = getattr(boxes, "xyxy", None)
@@ -1058,9 +1156,14 @@ def _filter_pasted_instance_from_result(result: Any, pasted_bbox: list[int], iou
     for idx, box in enumerate(xyxy_np):
         cx = float(box[0] + box[2]) / 2.0
         cy = float(box[1] + box[3]) / 2.0
-        center_inside = pasted_bbox[0] <= cx <= pasted_bbox[2] and pasted_bbox[1] <= cy <= pasted_bbox[3]
-        overlaps_paste = _bbox_iou(box, pasted_bbox) >= float(iou_thres)
-        if center_inside or overlaps_paste:
+        should_drop = False
+        for pasted_bbox in pasted_bboxes:
+            center_inside = pasted_bbox[0] <= cx <= pasted_bbox[2] and pasted_bbox[1] <= cy <= pasted_bbox[3]
+            overlaps_paste = _bbox_iou(box, pasted_bbox) >= float(iou_thres)
+            if center_inside or overlaps_paste:
+                should_drop = True
+                break
+        if should_drop:
             continue
         keep_indices.append(idx)
 
@@ -1087,6 +1190,10 @@ def _filter_pasted_instance_from_result(result: Any, pasted_bbox: list[int], iou
         new_result.boxes.cls = _empty_like(cls)
         new_result.masks.xy = []
     return new_result
+
+
+def _filter_pasted_instance_from_result(result: Any, pasted_bbox: list[int], iou_thres: float) -> Any:
+    return _filter_pasted_instances_from_result(result, [pasted_bbox], iou_thres)
 
 
 def _index_color(i: int) -> tuple[int, int, int]:

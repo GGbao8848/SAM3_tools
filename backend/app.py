@@ -13,6 +13,8 @@ from threading import Lock
 from typing import Any
 from uuid import uuid4
 
+import cv2
+import numpy as np
 from fastapi import (
     Depends,
     FastAPI,
@@ -48,6 +50,8 @@ from backend.schemas import (
     JobStateResponse,
     OneShotVisualResponse,
     PointsBatchRequest,
+    ReferencePreviewRequest,
+    ReferencePreviewResponse,
     StoredAssetResponse,
     StoredDatasetResponse,
     TemplateVisualBatchRequest,
@@ -516,6 +520,15 @@ def _normalize_template_request(username: str, request: TemplateVisualBatchReque
     request.image_dir = str(image_dir)
     request.output_dir = str(output_dir)
     request.template_image = _resolve_optional_existing_file(username, request.template_image, primary_base=image_dir)
+    resolved_template_images: list[str] = []
+    for p in (request.template_images or []):
+        text = str(p or "").strip()
+        if not text:
+            continue
+        resolved = _resolve_optional_existing_file(username, text, primary_base=image_dir)
+        if resolved:
+            resolved_template_images.append(resolved)
+    request.template_images = resolved_template_images or None
     request.reference_image = _resolve_optional_existing_file(username, request.reference_image, primary_base=image_dir)
     return request
 
@@ -749,6 +762,185 @@ def _safe_remove_file(path: Path) -> None:
             path.unlink()
     except Exception:
         return
+
+
+def _to_numpy_array(data: Any) -> np.ndarray:
+    if data is None:
+        return np.zeros((0,), dtype=np.float32)
+    if hasattr(data, "detach"):
+        data = data.detach()
+    if hasattr(data, "cpu"):
+        data = data.cpu()
+    if hasattr(data, "numpy"):
+        return data.numpy()
+    return np.asarray(data)
+
+
+def _bbox_iou_value(a: list[float], b: list[float]) -> float:
+    ax1, ay1, ax2, ay2 = [float(v) for v in a]
+    bx1, by1, bx2, by2 = [float(v) for v in b]
+    inter_x1 = max(ax1, bx1)
+    inter_y1 = max(ay1, by1)
+    inter_x2 = min(ax2, bx2)
+    inter_y2 = min(ay2, by2)
+    inter_w = max(0.0, inter_x2 - inter_x1)
+    inter_h = max(0.0, inter_y2 - inter_y1)
+    inter = inter_w * inter_h
+    area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+    area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+    union = area_a + area_b - inter
+    return float(inter / union) if union > 0 else 0.0
+
+
+def _extract_instances_from_result(result: Any) -> list[dict[str, Any]]:
+    if result is None:
+        return []
+
+    boxes = getattr(result, "boxes", None)
+    masks = getattr(result, "masks", None)
+    xyxy = _to_numpy_array(getattr(boxes, "xyxy", None))
+    conf = _to_numpy_array(getattr(boxes, "conf", None))
+    masks_xy = getattr(masks, "xy", None) or []
+
+    instances: list[dict[str, Any]] = []
+    box_list: list[list[float]] = []
+    if isinstance(xyxy, np.ndarray) and xyxy.ndim == 2:
+        box_list = [[float(v) for v in row[:4]] for row in xyxy]
+
+    score_list: list[float] = []
+    if isinstance(conf, np.ndarray) and conf.ndim == 1:
+        score_list = [float(v) for v in conf]
+
+    polygons: list[list[list[float]]] = []
+    for contour in masks_xy:
+        pts = contour.tolist() if hasattr(contour, "tolist") else list(contour)
+        polygons.append([[float(x), float(y)] for x, y in pts])
+
+    num_instances = max(len(box_list), len(polygons))
+    for i in range(num_instances):
+        seg = polygons[i] if i < len(polygons) else []
+        if i < len(box_list):
+            bbox = box_list[i]
+        elif seg:
+            xs = [p[0] for p in seg]
+            ys = [p[1] for p in seg]
+            bbox = [float(min(xs)), float(min(ys)), float(max(xs)), float(max(ys))]
+        else:
+            continue
+        score = score_list[i] if i < len(score_list) else 0.0
+        instances.append(
+            {
+                "id": i,
+                "bbox_xyxy": bbox,
+                "score": float(score),
+                "segmentation": seg,
+            }
+        )
+    return instances
+
+
+def _clip_bbox_to_image(bbox: list[float], width: int, height: int) -> list[float]:
+    x1, y1, x2, y2 = [float(v) for v in bbox]
+    max_x = float(max(0, width - 1))
+    max_y = float(max(0, height - 1))
+    x1 = float(np.clip(min(x1, x2), 0.0, max_x))
+    y1 = float(np.clip(min(y1, y2), 0.0, max_y))
+    x2 = float(np.clip(max(x1, x2), 0.0, float(width)))
+    y2 = float(np.clip(max(y1, y2), 0.0, float(height)))
+    return [x1, y1, x2, y2]
+
+
+def _select_preview_instances(
+    instances: list[dict[str, Any]],
+    prompt_bbox: list[float],
+    generation_scope: str,
+    max_instances: int,
+) -> list[dict[str, Any]]:
+    if not instances:
+        return []
+    max_instances = max(1, int(max_instances))
+    sorted_items = sorted(instances, key=lambda it: float(it.get("score") or 0.0), reverse=True)
+
+    if generation_scope == "all":
+        return sorted_items[:max_instances]
+
+    best_item: dict[str, Any] | None = None
+    best_key = (-1.0, -1.0)
+    px1, py1, px2, py2 = [float(v) for v in prompt_bbox]
+    pcx = (px1 + px2) / 2.0
+    pcy = (py1 + py2) / 2.0
+    diag = max(1.0, ((px2 - px1) ** 2 + (py2 - py1) ** 2) ** 0.5)
+
+    for item in sorted_items:
+        bbox = [float(v) for v in item.get("bbox_xyxy", [])[:4]]
+        if len(bbox) != 4:
+            continue
+        iou = _bbox_iou_value(bbox, prompt_bbox)
+        bx1, by1, bx2, by2 = bbox
+        bcx = (bx1 + bx2) / 2.0
+        bcy = (by1 + by2) / 2.0
+        dist = ((bcx - pcx) ** 2 + (bcy - pcy) ** 2) ** 0.5
+        center_score = max(0.0, 1.0 - dist / diag)
+        key = (0.85 * iou + 0.15 * center_score, float(item.get("score") or 0.0))
+        if key > best_key:
+            best_key = key
+            best_item = item
+
+    return [best_item] if best_item is not None else []
+
+
+def _build_patch_rgba_from_instance(image_bgr: np.ndarray, instance: dict[str, Any]) -> np.ndarray | None:
+    ih, iw = image_bgr.shape[:2]
+    bbox = _clip_bbox_to_image(instance.get("bbox_xyxy") or [0, 0, 0, 0], iw, ih)
+    x1, y1, x2, y2 = [int(round(v)) for v in bbox]
+    x1 = max(0, min(iw - 1, x1))
+    y1 = max(0, min(ih - 1, y1))
+    x2 = max(0, min(iw, x2))
+    y2 = max(0, min(ih, y2))
+    if x2 <= x1 or y2 <= y1:
+        return None
+
+    crop_bgr = image_bgr[y1:y2, x1:x2]
+    if crop_bgr.size == 0:
+        return None
+
+    alpha = np.full((crop_bgr.shape[0], crop_bgr.shape[1]), 255, dtype=np.uint8)
+    polygon = instance.get("segmentation") or []
+    if polygon and len(polygon) >= 3:
+        mask = np.zeros((ih, iw), dtype=np.uint8)
+        pts = np.asarray([[float(p[0]), float(p[1])] for p in polygon], dtype=np.float32)
+        pts = np.round(pts).astype(np.int32).reshape(-1, 1, 2)
+        cv2.fillPoly(mask, [pts], 255)
+        alpha = mask[y1:y2, x1:x2]
+        if alpha.size == 0 or np.max(alpha) <= 0:
+            alpha = np.full((crop_bgr.shape[0], crop_bgr.shape[1]), 255, dtype=np.uint8)
+
+    return np.dstack([crop_bgr, alpha])
+
+
+def _save_instances_to_patch_assets(
+    username: str,
+    reference_path: Path,
+    image_bgr: np.ndarray,
+    instances: list[dict[str, Any]],
+    prefix: str,
+) -> list[str]:
+    patch_dir = _resolve_user_path(username, "tmp/uploads/template_patch", expect_dir=True, create_dir=True)
+    stem = _safe_slug(reference_path.stem)[:24]
+    prefix_slug = _safe_slug(prefix or "patch")
+    saved_paths: list[str] = []
+
+    for idx, inst in enumerate(instances, start=1):
+        rgba = _build_patch_rgba_from_instance(image_bgr, inst)
+        if rgba is None:
+            continue
+        score = float(inst.get("score") or 0.0)
+        score_tag = int(round(score * 1000))
+        out_name = f"{prefix_slug}_{stem}_{idx:03d}_{score_tag:03d}_{uuid4().hex[:8]}.png"
+        out_path = patch_dir / out_name
+        cv2.imwrite(str(out_path), rgba)
+        saved_paths.append(_relative_user_path(username, out_path))
+    return saved_paths
 
 
 def _job_history_file(username: str) -> Path:
@@ -1299,7 +1491,10 @@ async def create_template_visual_job(
         raise HTTPException(status_code=400, detail="template_prompt_mode must be one of: paste, stitch")
     request.template_prompt_mode = prompt_mode
 
+    template_images = [str(v).strip() for v in (request.template_images or []) if str(v).strip()]
+    request.template_images = template_images or None
     has_template_image = bool((request.template_image or "").strip())
+    has_template_images = bool(template_images)
     has_reference = bool((request.reference_image or "").strip())
     has_bbox = request.example_bbox is not None
 
@@ -1312,11 +1507,11 @@ async def create_template_visual_job(
         if len(request.example_bbox or []) != 4:
             raise HTTPException(status_code=400, detail="example_bbox must contain 4 numbers: [x1, y1, x2, y2]")
     else:
-        if not has_template_image:
+        if not has_template_images and not has_template_image:
             if not has_reference or not has_bbox:
                 raise HTTPException(
                     status_code=400,
-                    detail="Provide template_image, or provide both reference_image and example_bbox",
+                    detail="Provide template_image/template_images, or provide both reference_image and example_bbox",
                 )
             if len(request.example_bbox or []) != 4:
                 raise HTTPException(status_code=400, detail="example_bbox must contain 4 numbers: [x1, y1, x2, y2]")
@@ -1332,6 +1527,92 @@ async def create_template_visual_job(
     job_manager.update_job(job.job_id, message=f"Job queued (position: {job_queue.qsize()})")
     _persist_job_snapshot(job.job_id)
     return JobCreateResponse(job_id=job.job_id, status=job.status)
+
+
+@app.post("/api/oneshot/reference_preview", response_model=ReferencePreviewResponse)
+async def oneshot_reference_preview(
+    request: ReferencePreviewRequest,
+    current_user: str = Depends(get_current_user),
+) -> ReferencePreviewResponse:
+    model_path = DEFAULT_MODEL_PATH
+    if not model_path.exists():
+        raise HTTPException(status_code=500, detail=f"Model not found: {model_path}. Put model at models/sam3.pt")
+
+    generation_scope = str(request.generation_scope or "selected").strip().lower()
+    if generation_scope not in {"selected", "all"}:
+        raise HTTPException(status_code=400, detail="generation_scope must be one of: selected, all")
+
+    reference_path = _resolve_user_path(current_user, request.reference_image, must_exist=True, expect_dir=False)
+    if reference_path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"unsupported image extension: {reference_path.suffix.lower()}")
+
+    image_bgr = await asyncio.to_thread(cv2.imread, str(reference_path))
+    if image_bgr is None:
+        raise HTTPException(status_code=400, detail=f"Failed to read image: {reference_path}")
+    ih, iw = image_bgr.shape[:2]
+    if iw <= 1 or ih <= 1:
+        raise HTTPException(status_code=400, detail="Invalid reference image size")
+
+    if len(request.example_bbox or []) != 4:
+        raise HTTPException(status_code=400, detail="example_bbox must contain 4 numbers: [x1, y1, x2, y2]")
+    prompt_bbox = _clip_bbox_to_image([float(v) for v in request.example_bbox], iw, ih)
+    if (prompt_bbox[2] - prompt_bbox[0]) < 2.0 or (prompt_bbox[3] - prompt_bbox[1]) < 2.0:
+        raise HTTPException(status_code=400, detail="Bounding box is too small")
+
+    preview_output = _resolve_user_path(current_user, "tmp/reference_preview", expect_dir=True, create_dir=True)
+    api = SAM3SegmentationAPI(
+        model_path=model_path,
+        output_dir=preview_output,
+        conf=float(request.conf),
+        half=bool(request.half),
+        save_visualization=False,
+    )
+
+    try:
+        results = await asyncio.to_thread(api.predict_by_visual_example, source=reference_path, bbox=prompt_bbox)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    raw_instances = _extract_instances_from_result(results[0] if results else None)
+    selected_instances = _select_preview_instances(
+        raw_instances,
+        prompt_bbox=prompt_bbox,
+        generation_scope=generation_scope,
+        max_instances=int(request.max_instances),
+    )
+
+    clipped_instances: list[dict[str, Any]] = []
+    for inst in selected_instances:
+        clipped_bbox = _clip_bbox_to_image([float(v) for v in inst.get("bbox_xyxy", [])[:4]], iw, ih)
+        clipped_instances.append(
+            {
+                "id": int(inst.get("id") or 0),
+                "bbox_xyxy": clipped_bbox,
+                "score": float(inst.get("score") or 0.0),
+                "segmentation": inst.get("segmentation") or [],
+            }
+        )
+
+    saved_patch_assets: list[str] = []
+    if request.save_to_patch_assets and clipped_instances:
+        saved_patch_assets = await asyncio.to_thread(
+            _save_instances_to_patch_assets,
+            current_user,
+            reference_path,
+            image_bgr,
+            clipped_instances,
+            request.patch_prefix,
+        )
+
+    return ReferencePreviewResponse(
+        reference_image=request.reference_image,
+        reference_path=_relative_user_path(current_user, reference_path),
+        example_bbox_xyxy=prompt_bbox,
+        generation_scope=generation_scope,
+        num_instances=len(clipped_instances),
+        instances=clipped_instances,
+        saved_patch_assets=saved_patch_assets,
+    )
 
 
 @app.post("/api/oneshot/visual", response_model=OneShotVisualResponse)
@@ -1679,4 +1960,4 @@ def portal() -> FileResponse:
     index_path = FRONTEND_DIR / "index.html"
     if not index_path.exists():
         raise HTTPException(status_code=404, detail="frontend/index.html not found")
-    return FileResponse(index_path)
+    return FileResponse(index_path, headers={"Cache-Control": "no-store"})

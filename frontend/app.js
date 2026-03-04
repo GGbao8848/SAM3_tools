@@ -94,6 +94,9 @@ const app = createApp({
             save_visualization: true,
             save_result_visualization: true,
             exclude_paste_instance: true,
+            reference_preview_enabled: true,
+            example_generation_scope: 'selected', // selected | all
+            example_patch_prefix: 'patch',
             prompt: '' // For text mode
         });
 
@@ -104,7 +107,7 @@ const app = createApp({
         const referenceAssets = ref([]);
         const selectedReference = ref('');
         const templateAssets = ref([]);
-        const selectedTemplate = ref('');
+        const selectedTemplates = ref([]);
 
         // Jobs
         const jobs = ref([]);
@@ -123,6 +126,8 @@ const app = createApp({
         const canvasWrapper = ref(null);
         const singleImageUpload = ref(null);
         const canvasImageLoaded = ref(false);
+        const previewInstances = ref([]);
+        const previewBusy = ref(false);
 
         // Internal state for canvas drawing
         let imageObj = null;
@@ -159,7 +164,7 @@ const app = createApp({
                 if (config.value.template_prompt_mode === 'stitch') {
                     return selectedReference.value && activeBox.value;
                 }
-                return selectedTemplate.value || (selectedReference.value && activeBox.value);
+                return selectedTemplates.value.length > 0 || (selectedReference.value && activeBox.value);
             }
             if (activeTab.value === 'text') return config.value.prompt.trim().length > 0;
             return true; // For points
@@ -252,9 +257,7 @@ const app = createApp({
                     activeBox.value = null;
                     canvasZoom.value = 1;
                 }
-                if (selectedTemplate.value && !templateAssets.value.some(x => x.path === selectedTemplate.value)) {
-                    selectedTemplate.value = '';
-                }
+                selectedTemplates.value = selectedTemplates.value.filter(p => templateAssets.value.some(x => x.path === p));
             } catch (err) {
                 appendLog(`Storage refresh failed: ${err.message}`, 'err');
             }
@@ -282,11 +285,13 @@ const app = createApp({
             }
         };
 
-        const selectReference = async (path) => {
-            if (selectedReference.value === path) {
+        const selectReference = async (path, options = {}) => {
+            const allowToggle = options.toggle !== false;
+            if (allowToggle && selectedReference.value === path) {
                 selectedReference.value = '';
                 canvasImageLoaded.value = false;
                 activeBox.value = null;
+                previewInstances.value = [];
                 canvasZoom.value = 1;
                 redrawCanvas();
                 return;
@@ -294,6 +299,7 @@ const app = createApp({
             activeTab.value = 'template';
             selectedReference.value = path;
             activeBox.value = null;
+            previewInstances.value = [];
             try {
                 const baseDir = selectedDatasets.value[0] || '';
                 let url = `/api/files/image?path=${encodeURIComponent(path)}`;
@@ -305,6 +311,74 @@ const app = createApp({
                 await loadBlobIntoCanvas(blob);
             } catch (err) {
                 appendLog(`Failed to load reference image: ${err.message}`, 'err');
+            }
+        };
+
+        const toggleTemplateSelection = (path) => {
+            if (!path) return;
+            if (selectedTemplates.value.includes(path)) {
+                selectedTemplates.value = selectedTemplates.value.filter(p => p !== path);
+            } else {
+                selectedTemplates.value = [...selectedTemplates.value, path];
+            }
+        };
+
+        const getCurrentExampleBox = () => {
+            if (!activeBox.value) return null;
+            const x1 = Math.round(activeBox.value.x1 * canvasScale.x);
+            const y1 = Math.round(activeBox.value.y1 * canvasScale.y);
+            const x2 = Math.round(activeBox.value.x2 * canvasScale.x);
+            const y2 = Math.round(activeBox.value.y2 * canvasScale.y);
+            if ((x2 - x1) < 2 || (y2 - y1) < 2) return null;
+            return [x1, y1, x2, y2];
+        };
+
+        const requestReferencePreview = async (saveToPatchAssets = false, silent = false) => {
+            if (previewBusy.value) return null;
+            if (activeTab.value !== 'template') return null;
+            if (!selectedReference.value) return null;
+            const bbox = getCurrentExampleBox();
+            if (!bbox) return null;
+
+            previewBusy.value = true;
+            try {
+                const payload = {
+                    reference_image: selectedReference.value,
+                    example_bbox: bbox,
+                    conf: Number(config.value.conf || 0.25),
+                    half: true,
+                    generation_scope: config.value.example_generation_scope || 'selected',
+                    save_to_patch_assets: !!saveToPatchAssets,
+                    patch_prefix: String(config.value.example_patch_prefix || 'patch'),
+                    max_instances: 128
+                };
+                const res = await fetchJson('/api/oneshot/reference_preview', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                previewInstances.value = Array.isArray(res.instances) ? res.instances : [];
+                if (saveToPatchAssets) {
+                    const saved = Array.isArray(res.saved_patch_assets) ? res.saved_patch_assets : [];
+                    if (saved.length) {
+                        const merged = [...selectedTemplates.value];
+                        for (const p of saved) {
+                            if (p && !merged.includes(p)) merged.push(p);
+                        }
+                        selectedTemplates.value = merged;
+                    }
+                    await refreshStorage();
+                    if (!silent) appendLog(`Saved ${saved.length} patch asset(s)`, saved.length ? 'ok' : 'warn');
+                } else {
+                    if (!silent) appendLog(`Preview ready: ${previewInstances.value.length} instance(s)`, 'ok');
+                }
+                redrawCanvas();
+                return res;
+            } catch (err) {
+                if (!silent) appendLog(`Preview failed: ${err.message}`, 'err');
+                return null;
+            } finally {
+                previewBusy.value = false;
             }
         };
 
@@ -346,7 +420,10 @@ const app = createApp({
                 if (category === 'reference') {
                     await selectReference(res.path || '');
                 } else {
-                    selectedTemplate.value = res.path || '';
+                    const path = res.path || '';
+                    if (path && !selectedTemplates.value.includes(path)) {
+                        selectedTemplates.value = [...selectedTemplates.value, path];
+                    }
                 }
                 appendLog(`Asset uploaded`, 'ok');
             } catch (err) {
@@ -369,6 +446,7 @@ const app = createApp({
             if (!confirm(`Delete asset?`)) return;
             try {
                 await fetchJson(`/api/storage/assets?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
+                selectedTemplates.value = selectedTemplates.value.filter(p => p !== path);
                 await refreshStorage();
                 appendLog(`Asset deleted`, 'ok');
             } catch (err) {
@@ -412,6 +490,7 @@ const app = createApp({
             try {
                 await loadBlobIntoCanvas(file);
                 activeBox.value = null;
+                previewInstances.value = [];
                 redrawCanvas();
             } catch (err) {
                 appendLog(err.message, 'err');
@@ -442,6 +521,62 @@ const app = createApp({
             ctx.clearRect(0, 0, mainCanvas.value.width, mainCanvas.value.height);
             if (imageObj) {
                 ctx.drawImage(imageObj, 0, 0, mainCanvas.value.width, mainCanvas.value.height);
+            }
+            if (previewInstances.value.length) {
+                const palette = [
+                    [34, 139, 230],
+                    [46, 204, 113],
+                    [255, 191, 0],
+                    [231, 76, 60],
+                    [155, 89, 182],
+                    [26, 188, 156],
+                ];
+                for (let i = 0; i < previewInstances.value.length; i++) {
+                    const inst = previewInstances.value[i] || {};
+                    const color = palette[i % palette.length];
+                    const stroke = `rgb(${color[0]}, ${color[1]}, ${color[2]})`;
+                    const fill = `rgba(${color[0]}, ${color[1]}, ${color[2]}, 0.22)`;
+                    const seg = Array.isArray(inst.segmentation) ? inst.segmentation : [];
+                    if (seg.length >= 3) {
+                        ctx.beginPath();
+                        for (let j = 0; j < seg.length; j++) {
+                            const pt = seg[j];
+                            const cx = Number(pt[0] || 0) / canvasScale.x;
+                            const cy = Number(pt[1] || 0) / canvasScale.y;
+                            if (j === 0) ctx.moveTo(cx, cy);
+                            else ctx.lineTo(cx, cy);
+                        }
+                        ctx.closePath();
+                        ctx.fillStyle = fill;
+                        ctx.fill();
+                        ctx.strokeStyle = stroke;
+                        ctx.lineWidth = 1.5;
+                        ctx.stroke();
+                    }
+
+                    const box = Array.isArray(inst.bbox_xyxy) ? inst.bbox_xyxy : [];
+                    if (box.length === 4) {
+                        const x1 = Number(box[0]) / canvasScale.x;
+                        const y1 = Number(box[1]) / canvasScale.y;
+                        const x2 = Number(box[2]) / canvasScale.x;
+                        const y2 = Number(box[3]) / canvasScale.y;
+                        ctx.strokeStyle = stroke;
+                        ctx.lineWidth = 1.5;
+                        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+                        const score = Number(inst.score || 0);
+                        const text = score > 0 ? score.toFixed(3) : '';
+                        if (text) {
+                            ctx.font = '11px monospace';
+                            const tw = ctx.measureText(text).width + 8;
+                            const tx = x1;
+                            const ty = Math.max(0, y1 - 16);
+                            ctx.fillStyle = fill;
+                            ctx.fillRect(tx, ty, tw, 14);
+                            ctx.fillStyle = '#0f172a';
+                            ctx.fillText(text, tx + 4, ty + 11);
+                        }
+                    }
+                }
             }
             if (activeBox.value) {
                 ctx.strokeStyle = '#ef4444'; // rose-500
@@ -503,6 +638,7 @@ const app = createApp({
             isDrawing.value = true;
             startPoint.value = getPointerPos(e);
             activeBox.value = { ...startPoint.value, x2: startPoint.value.x, y2: startPoint.value.y };
+            previewInstances.value = [];
             mainCanvas.value.setPointerCapture(e.pointerId);
             redrawCanvas();
         };
@@ -523,10 +659,19 @@ const app = createApp({
             if (!isDrawing.value) return;
             isDrawing.value = false;
             redrawCanvas();
+            if (
+                activeTab.value === 'template' &&
+                config.value.reference_preview_enabled &&
+                selectedReference.value &&
+                activeBox.value
+            ) {
+                requestReferencePreview(false, true);
+            }
         };
 
         const clearBox = () => {
             activeBox.value = null;
+            previewInstances.value = [];
             redrawCanvas();
         };
 
@@ -815,8 +960,8 @@ const app = createApp({
                             const y2 = Math.round(activeBox.value.y2 * canvasScale.y);
                             payload.reference_image = selectedReference.value;
                             payload.example_bbox = [x1, y1, x2, y2];
-                        } else if (selectedTemplate.value) {
-                            payload.template_image = selectedTemplate.value;
+                        } else if (selectedTemplates.value.length) {
+                            payload.template_images = [...selectedTemplates.value];
                         } else {
                             if (!selectedReference.value || !activeBox.value) throw new Error("Need template image, OR reference image with bounding box");
                             const x1 = Math.round(activeBox.value.x1 * canvasScale.x);
@@ -874,6 +1019,7 @@ const app = createApp({
         // Tab switching fix for canvas bounding box
         watch(activeTab, (newTab) => {
             activeBox.value = null; // Clear box on tab switch
+            previewInstances.value = [];
             // Clear box if switching to visual -> template or vice versa and source changed
             if (newTab === 'visual') {
                 selectedReference.value = ''; // Detach template ref
@@ -886,7 +1032,7 @@ const app = createApp({
                 imageObj = null; canvasImageLoaded.value = false; redrawCanvas();
                 resetCanvasViewport();
                 if (selectedReference.value) {
-                    selectReference(selectedReference.value); // Trigger reload
+                    selectReference(selectedReference.value, { toggle: false }); // Trigger reload
                 }
             }
         });
@@ -896,7 +1042,7 @@ const app = createApp({
             tabs, activeTab, activeTabLabel,
             datasets, selectedDatasets, expandedDatasets, handleDatasetUpload, toggleDatasetSelection, toggleDatasetExpand, deleteDataset, refreshStorage,
             referenceAssets, selectedReference, selectReference, handleAssetUpload, deleteAsset,
-            templateAssets, selectedTemplate,
+            templateAssets, selectedTemplates, toggleTemplateSelection,
             config,
             jobs, activeJob, resultViewTab, toggleJob, downloadResult, downloadJobResult, deleteJob, stopJob, isDownloading, deletingJobId, stoppingJobId,
             selectedJobIds, selectedJobCount, isBatchDeleting, allSelectableSelected, isJobSelected, toggleJobSelection, toggleSelectAllJobs, batchDeleteSelectedJobs,
@@ -904,6 +1050,7 @@ const app = createApp({
             autoLogs, formatTimeShort,
             mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
             singleImageUpload, loadSingleVisualImage,
+            previewInstances, previewBusy, requestReferencePreview,
             canSubmit, submitTask
         };
     }

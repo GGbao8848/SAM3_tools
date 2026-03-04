@@ -5,9 +5,23 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SAM3 批量标注门户</title>
+  <script>
+    window.__loadScriptFallback = function (src) {
+      try {
+        var s = document.createElement('script');
+        s.src = src;
+        s.async = false;
+        document.head.appendChild(s);
+      } catch (e) {
+        console.error('fallback script load failed', src, e);
+      }
+    };
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"
+    onerror="window.__loadScriptFallback('https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.js')"></script>
+  <script src="https://unpkg.com/lucide@latest"
+    onerror="window.__loadScriptFallback('https://cdn.jsdelivr.net/npm/lucide@latest')"></script>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -63,7 +77,7 @@
 
 <body class="min-h-screen relative text-slate-800">
 
-  <div id="app" v-cloak class="flex flex-col h-screen overflow-hidden">
+  <div id="app" class="flex flex-col h-screen overflow-hidden">
     <!-- Top Nav -->
     <header class="bg-surface shadow-[0_1px_3px_0_rgba(0,0,0,0.05)] border-b border-slate-100 shrink-0 z-20">
       <div class="w-[98%] max-w-none mx-auto px-4 h-16 flex items-center justify-between">
@@ -220,6 +234,7 @@
           class="bg-surface rounded-xl border border-slate-200 shadow-sm p-4 flex flex-col gap-3 flex-1 min-h-[150px]">
           <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2">
             <i data-lucide="scissors" class="w-4 h-4 text-amber-500"></i> Patch Assets
+            <span class="text-[10px] text-amber-600 bg-amber-50 border border-amber-100 px-1.5 py-0.5 rounded">已选 {{ selectedTemplates.length }}</span>
           </h2>
           <div class="relative group">
             <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" accept="image/*"
@@ -232,8 +247,8 @@
           <div class="flex flex-col gap-1.5 overflow-y-auto flex-1">
             <div v-for="item in templateAssets" :key="item.path"
               class="group p-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2"
-              :class="selectedTemplate === item.path ? 'border-amber-500 bg-amber-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
-              @click="selectedTemplate = selectedTemplate === item.path ? '' : item.path">
+              :class="selectedTemplates.includes(item.path) ? 'border-amber-500 bg-amber-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
+              @click="toggleTemplateSelection(item.path)">
               <div class="overflow-hidden">
                 <div class="font-medium text-[11px] text-slate-700 truncate" :title="item.filename">{{ item.filename }}
                 </div>
@@ -303,6 +318,24 @@
                 <label class="flex flex-col gap-1 md:col-span-2">
                   <span class="text-slate-500 font-medium">Paste Filter IoU</span>
                   <input type="number" v-model.number="config.paste_filter_iou" step="0.01" min="0" max="1"
+                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
+                </label>
+                <label class="flex items-center gap-2 md:col-span-2">
+                  <input type="checkbox" v-model="config.reference_preview_enabled"
+                    class="w-3.5 h-3.5 text-primary-600 rounded">
+                  <span class="text-slate-600 font-medium">Reference 画框后自动分割预览</span>
+                </label>
+                <label class="flex flex-col gap-1">
+                  <span class="text-slate-500 font-medium">示例生成范围</span>
+                  <select v-model="config.example_generation_scope"
+                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
+                    <option value="selected">仅指定示例</option>
+                    <option value="all">全部高于置信度</option>
+                  </select>
+                </label>
+                <label class="flex flex-col gap-1">
+                  <span class="text-slate-500 font-medium">Patch 前缀</span>
+                  <input type="text" v-model="config.example_patch_prefix"
                     class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
                 </label>
                 </template>
@@ -418,6 +451,22 @@
             <div class="w-px h-4 bg-slate-200"></div>
             <div class="text-xs font-mono text-slate-500">Zoom {{ canvasZoomPercent }}</div>
             <div class="w-px h-4 bg-slate-200"></div>
+            <template v-if="activeTab === 'template' && selectedReference && activeBox">
+              <button @click="requestReferencePreview(false)"
+                :disabled="previewBusy"
+                class="text-xs font-medium text-slate-600 hover:text-primary-600 transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50">
+                <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> {{ previewBusy ? '预览中' : '更新预览' }}
+              </button>
+              <button @click="requestReferencePreview(true)"
+                :disabled="previewBusy"
+                class="text-xs font-medium text-amber-600 hover:text-amber-700 transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50">
+                <i data-lucide="save" class="w-3.5 h-3.5"></i> 保存到Patch Assets
+              </button>
+              <span class="text-[11px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-100 rounded px-2 py-0.5">
+                {{ previewInstances.length }} inst
+              </span>
+              <div class="w-px h-4 bg-slate-200"></div>
+            </template>
             <button @click="clearBox"
               class="text-xs font-medium text-slate-500 hover:text-rose-500 transition-colors flex items-center gap-1 cursor-pointer">
               <i data-lucide="x" class="w-3.5 h-3.5"></i> Reset
@@ -661,10 +710,12 @@
     </main>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=20260304a"></script>
   <script>
     // Initialize icons
-    lucide.createIcons();
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      window.lucide.createIcons();
+    }
   </script>
 </body>
 

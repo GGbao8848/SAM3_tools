@@ -45,6 +45,7 @@ class TemplateVisualBatchRequest(BaseModel):
     image_dir: str
     output_dir: str | None = None
     template_image: str | None = None
+    template_images: list[str] | None = None
     reference_image: str | None = None
     example_bbox: list[float] | None = None
     paste_x: int = 8
@@ -66,6 +67,27 @@ class TemplateVisualBatchRequest(BaseModel):
     large_overlap_x_ratio: float = Field(default=0.3, ge=0.0, le=0.95)
     large_overlap_y_ratio: float = Field(default=0.3, ge=0.0, le=0.95)
     merge_iou: float = Field(default=0.3, ge=0.0, le=1.0)
+
+
+class ReferencePreviewRequest(BaseModel):
+    reference_image: str
+    example_bbox: list[float]
+    conf: float = Field(default=0.25, ge=0.0, le=1.0)
+    half: bool = True
+    generation_scope: str = "selected"  # selected | all
+    save_to_patch_assets: bool = False
+    patch_prefix: str = "patch"
+    max_instances: int = Field(default=64, ge=1, le=512)
+
+
+class ReferencePreviewResponse(BaseModel):
+    reference_image: str
+    reference_path: str
+    example_bbox_xyxy: list[float]
+    generation_scope: str
+    num_instances: int
+    instances: list[dict[str, Any]] = Field(default_factory=list)
+    saved_patch_assets: list[str] = Field(default_factory=list)
 
 
 class OneShotVisualResponse(BaseModel):
