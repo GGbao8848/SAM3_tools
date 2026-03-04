@@ -325,13 +325,10 @@
                     class="w-3.5 h-3.5 text-primary-600 rounded">
                   <span class="text-slate-600 font-medium">Reference 画框后自动分割预览</span>
                 </label>
-                <label class="flex flex-col gap-1">
-                  <span class="text-slate-500 font-medium">示例生成范围</span>
-                  <select v-model="config.example_generation_scope"
-                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
-                    <option value="selected">仅指定示例</option>
-                    <option value="all">全部高于置信度</option>
-                  </select>
+                <label class="flex items-center gap-2 md:col-span-2">
+                  <input type="checkbox" v-model="config.auto_similar_examples"
+                    class="w-3.5 h-3.5 text-primary-600 rounded">
+                  <span class="text-slate-600 font-medium">自动分割相似示例（取消后仅分割框选示例）</span>
                 </label>
                 <label class="flex flex-col gap-1">
                   <span class="text-slate-500 font-medium">Patch 前缀</span>
@@ -667,9 +664,9 @@
                       </div>
                     </div>
                     <div
-                      :title="res.image_path ? buildExternalViewerUrl(res.image_path) : ''"
-                      :class="res.image_path ? 'cursor-pointer' : ''"
-                      @click.stop="res.image_path && openExternalViewer(res)">
+                      :title="getResultImagePath(res) ? buildExternalViewerUrl(getResultImagePath(res)) : ''"
+                      :class="getResultImagePath(res) ? 'cursor-pointer' : ''"
+                      @click.stop="getResultImagePath(res) && openExternalViewer(res)">
                       <lazy-image v-if="resultViewTab === 'pasted'" :path="res.pasted_preview_path"
                         :base-dir="activeJob.output_dir"></lazy-image>
                       <lazy-image v-if="resultViewTab === 'prediction'" :path="res.prediction_preview_path"

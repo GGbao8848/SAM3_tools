@@ -95,7 +95,7 @@ const app = createApp({
             save_result_visualization: true,
             exclude_paste_instance: true,
             reference_preview_enabled: true,
-            example_generation_scope: 'selected', // selected | all
+            auto_similar_examples: true, // true->all, false->selected
             example_patch_prefix: 'patch',
             prompt: '' // For text mode
         });
@@ -347,7 +347,7 @@ const app = createApp({
                     example_bbox: bbox,
                     conf: Number(config.value.conf || 0.25),
                     half: true,
-                    generation_scope: config.value.example_generation_scope || 'selected',
+                    generation_scope: config.value.auto_similar_examples ? 'all' : 'selected',
                     save_to_patch_assets: !!saveToPatchAssets,
                     patch_prefix: String(config.value.example_patch_prefix || 'patch'),
                     max_instances: 128
@@ -879,8 +879,20 @@ const app = createApp({
             return `http://${host}:8080/image-viewer?path=${encodeURIComponent(dirPath)}`;
         };
 
+        const getResultImagePath = (res) => {
+            if (!res) return '';
+            if (resultViewTab.value === 'pasted' && res.pasted_preview_path) {
+                return String(res.pasted_preview_path);
+            }
+            if (resultViewTab.value === 'prediction' && res.prediction_preview_path) {
+                return String(res.prediction_preview_path);
+            }
+            return String(res.image_path || '');
+        };
+
         const openExternalViewer = (res) => {
-            const url = buildExternalViewerUrl(res?.image_path);
+            const targetPath = getResultImagePath(res);
+            const url = buildExternalViewerUrl(targetPath);
             if (!url) {
                 appendLog('No image path found for external viewer', 'warn');
                 return;
@@ -1046,7 +1058,7 @@ const app = createApp({
             config,
             jobs, activeJob, resultViewTab, toggleJob, downloadResult, downloadJobResult, deleteJob, stopJob, isDownloading, deletingJobId, stoppingJobId,
             selectedJobIds, selectedJobCount, isBatchDeleting, allSelectableSelected, isJobSelected, toggleJobSelection, toggleSelectAllJobs, batchDeleteSelectedJobs,
-            buildExternalViewerUrl, openExternalViewer,
+            buildExternalViewerUrl, getResultImagePath, openExternalViewer,
             autoLogs, formatTimeShort,
             mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
             singleImageUpload, loadSingleVisualImage,
