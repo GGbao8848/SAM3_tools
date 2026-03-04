@@ -36,6 +36,8 @@ class SAM3SegmentationAPI:
     _shared_semantic_predictor: SAM3SemanticPredictor | None = None
     _last_active_monotonic: float = 0.0
     _active_inference: int = 0
+    _shared_model_loading: bool = False
+    _last_load_error: str | None = None
 
     def __init__(
         self,
@@ -65,9 +67,19 @@ class SAM3SegmentationAPI:
             cls._touch_locked()
             return
         cls._release_shared_model_locked()
-        cls._shared_model = SAM(str(model_path))
-        cls._shared_model_path = model_path
-        cls._touch_locked()
+        cls._shared_model_loading = True
+        cls._last_load_error = None
+        try:
+            cls._shared_model = SAM(str(model_path))
+            cls._shared_model_path = model_path
+            cls._touch_locked()
+        except Exception as exc:
+            cls._shared_model = None
+            cls._shared_model_path = None
+            cls._last_load_error = str(exc)
+            raise
+        finally:
+            cls._shared_model_loading = False
 
     @classmethod
     def _release_shared_model_locked(cls) -> None:
@@ -77,6 +89,7 @@ class SAM3SegmentationAPI:
         cls._shared_model_path = None
         cls._shared_semantic_predictor = None
         cls._last_active_monotonic = 0.0
+        cls._shared_model_loading = False
         del predictor
         del model
         gc.collect()
@@ -119,6 +132,44 @@ class SAM3SegmentationAPI:
             if cls._active_inference > 0:
                 return
             cls._release_shared_model_locked()
+
+    @classmethod
+    def get_shared_model_status(cls, expected_model_path: str | Path | None = None) -> dict[str, Any]:
+        expected_path = Path(expected_model_path) if expected_model_path is not None else None
+        expected_exists = bool(expected_path.exists()) if expected_path is not None else False
+
+        idle_seconds: float | None = None
+        lock_acquired = cls._runtime_lock.acquire(blocking=False)
+        if lock_acquired:
+            try:
+                loaded = cls._shared_model is not None
+                loading = bool(cls._shared_model_loading)
+                active_inference = int(cls._active_inference)
+                loaded_path = str(cls._shared_model_path) if cls._shared_model_path is not None else None
+                if loaded and cls._last_active_monotonic > 0.0:
+                    idle_seconds = max(0.0, time.monotonic() - cls._last_active_monotonic)
+                last_error = cls._last_load_error
+            finally:
+                cls._runtime_lock.release()
+        else:
+            loaded = cls._shared_model is not None
+            loading = bool(cls._shared_model_loading)
+            active_inference = int(cls._active_inference)
+            loaded_path = str(cls._shared_model_path) if cls._shared_model_path is not None else None
+            last_error = cls._last_load_error
+
+        state = "loading" if loading else ("loaded" if loaded else "not_loaded")
+        return {
+            "state": state,
+            "loaded": loaded,
+            "loading": loading,
+            "active_inference": active_inference,
+            "model_path": loaded_path,
+            "expected_model_path": str(expected_path) if expected_path is not None else "",
+            "expected_model_exists": expected_exists,
+            "idle_seconds": idle_seconds,
+            "last_error": last_error,
+        }
 
     @contextmanager
     def _inference_guard(self):

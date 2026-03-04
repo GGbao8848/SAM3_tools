@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh">
 
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SAM3 批量标注门户</title>
+  <title>SAM3 Workspace</title>
   <script>
     window.__loadScriptFallback = function (src) {
       try {
@@ -57,6 +57,16 @@
     ::-webkit-scrollbar-thumb:hover {
       background: #94A3B8;
     }
+
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: #CBD5E1;
+      border-radius: 4px;
+    }
   </style>
 
   <script>
@@ -79,33 +89,231 @@
 
   <div id="app" class="flex flex-col h-screen overflow-hidden">
     <!-- Top Nav -->
-    <header class="bg-surface shadow-[0_1px_3px_0_rgba(0,0,0,0.05)] border-b border-slate-100 shrink-0 z-20">
+    <header class="bg-surface shadow-[0_1px_3px_0_rgba(0,0,0,0.05)] border-b border-slate-100 shrink-0 relative z-40">
       <div class="w-[98%] max-w-none mx-auto px-4 h-16 flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <div class="w-8 h-8 rounded-lg bg-primary-500 text-white flex items-center justify-center">
+
+        <!-- Left: Logo -->
+        <div class="flex items-center gap-3 w-[280px] shrink-0">
+          <div class="w-8 h-8 rounded-lg bg-primary-500 text-white flex items-center justify-center shrink-0">
             <i data-lucide="layers"></i>
           </div>
-          <div>
-            <h1 class="font-mono font-semibold text-lg text-slate-900 leading-tight">SAM3 Workspace</h1>
-            <p class="text-xs text-slate-500">Batch Annotation & Segmentation</p>
+          <div class="min-w-0">
+            <h1 class="font-mono font-semibold text-lg text-slate-900 leading-tight truncate">SAM3 Workspace</h1>
+            <p class="text-[10px] text-slate-500 truncate">Batch Annotation &amp; Segmentation</p>
           </div>
         </div>
 
-        <div class="flex items-center gap-4">
+        <!-- Center: Mode Tabs -->
+        <div class="flex flex-1 justify-center items-center px-4 min-w-0">
           <div
-            class="flex items-center gap-2 bg-slate-50 rounded-lg p-1 border border-slate-200 focus-within:border-primary-400 focus-within:ring-1 focus-within:ring-primary-200 transition-all">
-            <input type="text" v-model="authUsername" placeholder="Username (e.g. sk)"
-              class="bg-transparent text-sm px-2 py-1 outline-none text-slate-700 w-32 font-mono">
-            <button @click="saveAuth"
-              class="px-3 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded transition-colors cursor-pointer">
-              Login
+            class="flex bg-slate-100/70 p-1 rounded-xl border border-slate-200/50 shadow-inner overflow-x-auto custom-scrollbar max-w-full">
+            <button v-for="t_tab in tabs" :key="t_tab.id" @click="activeTab = t_tab.id"
+              class="px-5 py-1.5 text-[13px] font-medium transition-all rounded-lg cursor-pointer whitespace-nowrap"
+              :class="activeTab === t_tab.id ? 'bg-white text-primary-600 shadow-[0_1px_2px_rgba(0,0,0,0.05)] border border-slate-200/50' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/50 border border-transparent'">
+              {{ t_tab.label }}
             </button>
           </div>
-          <div class="flex items-center gap-2 text-xs font-mono py-1.5 px-3 rounded-full transition-colors"
-            :class="loggedInUser ? 'bg-indigo-50 text-primary-600 border border-indigo-100' : 'bg-rose-50 text-rose-600 border border-rose-100'">
-            <span class="w-2 h-2 rounded-full" :class="loggedInUser ? 'bg-primary-500' : 'bg-rose-400'"></span>
-            {{ loggedInUser ? loggedInUser : 'Logged Out' }}
+        </div>
+
+        <!-- Right: Actions & Dropdown -->
+        <div class="flex items-center justify-end gap-3 w-max shrink-0 relative">
+          <!-- Advanced Settings Button -->
+          <button @click="advSettingsOpen = !advSettingsOpen"
+            class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer border shadow-sm whitespace-nowrap"
+            :class="advSettingsOpen ? 'bg-primary-50 border-primary-300 text-primary-700' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:border-slate-300'">
+            <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+            {{ t('advSettings') }}
+            <i data-lucide="chevron-down" class="w-3 h-3 transition-transform duration-200"
+              :class="advSettingsOpen ? 'rotate-180' : ''"></i>
+          </button>
+
+          <!-- Advanced Settings Dropdown Panel (Anchored to header, overlays right sidebar) -->
+          <div v-show="advSettingsOpen"
+            class="absolute top-[calc(100%+16px)] right-0 w-[420px] bg-white/95 backdrop-blur-xl rounded-xl shadow-[0_12px_40px_-12px_rgba(0,0,0,0.2)] border border-slate-200/80 flex flex-col max-h-[calc(100vh-80px)] overflow-hidden origin-top-right z-50">
+            <div
+              class="px-4 py-3 border-b border-slate-100/80 bg-slate-50/50 flex justify-between items-center shrink-0">
+              <span class="font-semibold text-slate-700 text-[13px] flex items-center gap-2">
+                <i data-lucide="sliders" class="w-4 h-4 text-primary-500"></i>
+                {{ t('advSettings') }}
+              </span>
+              <button @click="advSettingsOpen = false"
+                class="text-slate-400 hover:text-rose-500 transition-colors p-1 rounded-md hover:bg-rose-50 cursor-pointer"><i
+                  data-lucide="x" class="w-4 h-4"></i></button>
+            </div>
+
+            <div class="p-4 overflow-y-auto flex flex-col gap-3.5 text-[12px] custom-scrollbar">
+
+              <!-- General Settings Row -->
+              <div class="grid grid-cols-2 gap-3">
+                <label class="flex flex-col gap-1">
+                  <span class="text-slate-500 font-medium">{{ t('confidence') }}</span>
+                  <input type="number" v-model.number="config.conf" step="0.01" min="0" max="1"
+                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm transition-colors text-[12px]">
+                </label>
+                <label class="flex flex-col gap-1">
+                  <span class="text-slate-500 font-medium">{{ t('label') }}</span>
+                  <input type="text" v-model="config.prompt_label"
+                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm transition-colors text-[12px]">
+                </label>
+              </div>
+
+              <!-- Template Mode Settings -->
+              <template v-if="activeTab === 'template'">
+                <div class="h-px bg-slate-100 my-0.5"></div>
+                <label class="flex flex-col gap-1">
+                  <span class="text-slate-500 font-medium">{{ t('templatePromptMode') }}</span>
+                  <select v-model="config.template_prompt_mode"
+                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white transition-colors text-[12px]">
+                    <option value="paste">{{ t('modePaste') }}</option>
+                    <option value="stitch">{{ t('modeStitch') }}</option>
+                  </select>
+                </label>
+
+                <template v-if="config.template_prompt_mode === 'paste'">
+                  <div class="grid grid-cols-2 gap-3">
+                    <label class="flex flex-col gap-1">
+                      <span class="text-slate-500 font-medium">Paste X</span>
+                      <input type="number" v-model.number="config.paste_x"
+                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm text-[12px]">
+                    </label>
+                    <label class="flex flex-col gap-1">
+                      <span class="text-slate-500 font-medium">Paste Y</span>
+                      <input type="number" v-model.number="config.paste_y"
+                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm text-[12px]">
+                    </label>
+                    <label class="flex flex-col gap-1">
+                      <span class="text-slate-500 font-medium">{{ t('pasteFilterIou') }}</span>
+                      <input type="number" v-model.number="config.paste_filter_iou" step="0.01" min="0" max="1"
+                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm text-[12px]">
+                    </label>
+                    <label class="flex flex-col gap-1">
+                      <span class="text-slate-500 font-medium">{{ t('patchPrefix') }}</span>
+                      <input type="text" v-model="config.example_patch_prefix"
+                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm text-[12px]">
+                    </label>
+                  </div>
+                </template>
+              </template>
+
+              <!-- Sliding Window Group -->
+              <div class="h-px bg-slate-100 my-0.5"></div>
+              <label class="flex items-center justify-between cursor-pointer group">
+                <span class="text-slate-700 font-medium group-hover:text-primary-600 transition-colors">{{
+                  t('slidingWindow') }}</span>
+                <input type="checkbox" v-model="config.sliding_window_enabled"
+                  class="w-4 h-4 text-primary-600 rounded border-slate-300">
+              </label>
+              <div v-if="config.sliding_window_enabled"
+                class="flex flex-col gap-3 p-3 bg-slate-50/80 rounded-lg border border-slate-200/60 shadow-inner">
+                <label class="flex flex-col gap-1">
+                  <span class="text-slate-500 font-medium">{{ t('slidingWindowMode') }}</span>
+                  <select v-model="config.sliding_window_mode"
+                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white text-[12px]">
+                    <option value="none">none (image resize)</option>
+                    <option value="strip">{{ t('modeStrip') }}</option>
+                    <option value="large">{{ t('modeLarge') }}</option>
+                  </select>
+                </label>
+                <div class="grid grid-cols-2 gap-3">
+                  <label class="flex flex-col gap-1">
+                    <span class="text-slate-500 font-medium">{{ t('mergeIou') }}</span>
+                    <input type="number" v-model.number="config.merge_iou" step="0.01" min="0" max="1"
+                      class="border border-slate-200 rounded p-1.5 shadow-sm bg-white text-[12px]">
+                  </label>
+                  <label v-if="config.sliding_window_mode === 'strip'" class="flex flex-col gap-1">
+                    <span class="text-slate-500 font-medium">{{ t('overlapRatio') }}</span>
+                    <input type="number" v-model.number="config.strip_overlap_ratio" step="0.01" min="0" max="1"
+                      class="border border-slate-200 rounded p-1.5 shadow-sm bg-white text-[12px]">
+                  </label>
+                </div>
+                <!-- Large Window Configs -->
+                <div v-if="config.sliding_window_mode === 'large'" class="grid grid-cols-2 gap-3 mt-1">
+                  <label class="flex flex-col gap-1"><span class="text-slate-500 font-medium">{{ t('windowW')
+                      }}</span><input type="number" v-model.number="config.large_window_width"
+                      class="border border-slate-200 rounded p-1.5 shadow-sm bg-white text-[12px]"></label>
+                  <label class="flex flex-col gap-1"><span class="text-slate-500 font-medium">{{ t('windowH')
+                      }}</span><input type="number" v-model.number="config.large_window_height"
+                      class="border border-slate-200 rounded p-1.5 shadow-sm bg-white text-[12px]"></label>
+                  <label class="flex flex-col gap-1"><span class="text-slate-500 font-medium">{{ t('overlapX')
+                      }}</span><input type="number" v-model.number="config.large_overlap_x_ratio" step="0.01"
+                      class="border border-slate-200 rounded p-1.5 shadow-sm bg-white text-[12px]"></label>
+                  <label class="flex flex-col gap-1"><span class="text-slate-500 font-medium">{{ t('overlapY')
+                      }}</span><input type="number" v-model.number="config.large_overlap_y_ratio" step="0.01"
+                      class="border border-slate-200 rounded p-1.5 shadow-sm bg-white text-[12px]"></label>
+                </div>
+              </div>
+
+              <!-- General Checkboxes -->
+              <div class="h-px bg-slate-100 my-0.5"></div>
+              <div class="flex flex-col gap-2.5">
+                <label v-if="config.template_prompt_mode === 'paste'"
+                  class="flex items-center justify-between cursor-pointer group">
+                  <span class="text-slate-600 group-hover:text-primary-600 transition-colors">{{ t('refPreviewEnabled')
+                    }}</span>
+                  <input type="checkbox" v-model="config.reference_preview_enabled"
+                    class="w-4 h-4 text-primary-600 rounded border-slate-300">
+                </label>
+                <label v-if="config.template_prompt_mode === 'paste'"
+                  class="flex items-center justify-between cursor-pointer group">
+                  <span class="text-slate-600 group-hover:text-primary-600 transition-colors">{{ t('autoSimilar')
+                    }}</span>
+                  <input type="checkbox" v-model="config.auto_similar_examples"
+                    class="w-4 h-4 text-primary-600 rounded border-slate-300">
+                </label>
+                <label class="flex items-center justify-between cursor-pointer group">
+                  <span class="text-slate-600 group-hover:text-primary-600 transition-colors">{{ t('saveVisualization')
+                    }}</span>
+                  <input type="checkbox" v-model="config.save_visualization"
+                    class="w-4 h-4 text-primary-600 rounded border-slate-300">
+                </label>
+                <label class="flex items-center justify-between cursor-pointer group">
+                  <span class="text-slate-600 group-hover:text-primary-600 transition-colors">{{ t('saveResultVis')
+                    }}</span>
+                  <input type="checkbox" v-model="config.save_result_visualization"
+                    class="w-4 h-4 text-primary-600 rounded border-slate-300">
+                </label>
+                <label v-if="config.template_prompt_mode === 'paste'"
+                  class="flex items-center justify-between cursor-pointer group">
+                  <span class="text-slate-600 group-hover:text-primary-600 transition-colors">{{ t('excludePaste')
+                    }}</span>
+                  <input type="checkbox" v-model="config.exclude_paste_instance"
+                    class="w-4 h-4 text-primary-600 rounded border-slate-300">
+                </label>
+                <label class="flex items-center justify-between cursor-pointer group">
+                  <span class="text-slate-600 group-hover:text-primary-600 transition-colors">{{ t('recursive')
+                    }}</span>
+                  <input type="checkbox" v-model="config.recursive"
+                    class="w-4 h-4 text-primary-600 rounded border-slate-300">
+                </label>
+              </div>
+
+            </div>
           </div>
+
+          <!-- Language Toggle -->
+          <button @click="toggleLocale"
+            class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors cursor-pointer text-xs font-mono text-slate-600 shrink-0">
+            <i data-lucide="languages" class="w-3.5 h-3.5"></i>
+            {{ locale === 'zh' ? 'EN' : '中文' }}
+          </button>
+
+          <!-- Login -->
+          <div
+            class="hidden lg:flex items-center gap-2 bg-slate-50 rounded-lg p-1 border border-slate-200 focus-within:border-primary-400 focus-within:ring-1 focus-within:ring-primary-200 transition-all shrink-0">
+            <input type="text" v-model="authUsername" :placeholder="t('usernamePlaceholder')"
+              class="bg-transparent text-[11px] px-2 py-0.5 outline-none text-slate-700 w-24 font-mono">
+            <button @click="saveAuth"
+              class="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-semibold rounded cursor-pointer transition-colors">
+              {{ t('login') }}
+            </button>
+          </div>
+          <div
+            class="hidden xl:flex items-center gap-1.5 text-[10px] font-mono py-1 px-2.5 rounded-full transition-colors shrink-0"
+            :class="loggedInUser ? 'bg-indigo-50 text-primary-600 border border-indigo-100' : 'bg-rose-50 text-rose-600 border border-rose-100'">
+            <span class="w-1.5 h-1.5 rounded-full" :class="loggedInUser ? 'bg-primary-500' : 'bg-rose-400'"></span>
+            {{ loggedInUser ? loggedInUser : t('loggedOut') }}
+          </div>
+
         </div>
       </div>
     </header>
@@ -117,149 +325,182 @@
         class="col-span-12 2xl:col-span-2 xl:col-span-3 lg:col-span-3 flex flex-col gap-4 overflow-y-auto h-full pr-2">
 
         <!-- Datasets -->
-        <div class="bg-surface rounded-xl border border-slate-200 shadow-sm p-4 flex flex-col gap-3">
-          <div class="flex items-center justify-between">
-            <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2">
-              <i data-lucide="folder" class="w-4 h-4 text-primary-500"></i> Datasets
+        <div
+          class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col transition-all overflow-hidden"
+          :class="isDatasetsOpen ? 'flex-1 min-h-[150px]' : 'shrink-0'">
+          <div
+            class="px-4 py-3 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
+            :class="isDatasetsOpen ? 'border-slate-100' : ''" @click="isDatasetsOpen = !isDatasetsOpen">
+            <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2 select-none">
+              <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 transition-transform duration-200"
+                :class="isDatasetsOpen ? 'rotate-90' : ''"></i>
+              <i data-lucide="folder" class="w-4 h-4 text-primary-500"></i> {{ t('datasets') }}
             </h2>
-            <button @click="refreshStorage" title="Refresh"
+            <button @click.stop="refreshStorage" :title="t('refresh')"
               class="text-slate-400 hover:text-primary-500 transition-colors cursor-pointer p-1">
               <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
             </button>
           </div>
 
-          <div class="relative group">
-            <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-              accept=".zip,application/zip" @change="e => handleDatasetUpload(e.target)">
-            <div
-              class="border border-dashed border-slate-300 rounded-lg p-3 text-center group-hover:bg-slate-50 group-hover:border-primary-400 transition-colors bg-slate-50/30">
-              <p class="text-[12px] text-slate-500 font-medium">Upload ZIP or drag here</p>
+          <div v-show="isDatasetsOpen" class="p-4 pt-1 flex flex-col gap-3 flex-1 min-h-0">
+            <div class="relative group shrink-0">
+              <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                accept=".zip,application/zip" @change="e => handleDatasetUpload(e.target)">
+              <div
+                class="border border-dashed border-slate-300 rounded-lg p-3 text-center group-hover:bg-slate-50 group-hover:border-primary-400 transition-colors bg-slate-50/30">
+                <p class="text-[12px] text-slate-500 font-medium">{{ t('uploadZip') }}</p>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-1.5 max-h-[30vh] overflow-y-auto">
+              <div v-if="!datasets.length"
+                class="text-[11px] text-slate-400 text-center py-2 border border-slate-100 rounded-md border-dashed">
+                {{ t('noDatasets') }}
+              </div>
+
+              <div v-for="ds in datasets" :key="ds.dataset_id"
+                class="group text-sm p-2 rounded-lg border transition-all cursor-pointer flex flex-col gap-2"
+                :class="selectedDatasets.includes(ds.image_dir) ? 'border-primary-500 bg-primary-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
+                @click="toggleDatasetSelection(ds.image_dir)">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="overflow-hidden flex items-center gap-1.5 flex-1">
+                    <button @click.stop="toggleDatasetExpand(ds.dataset_id)"
+                      class="text-slate-400 hover:text-slate-600 p-0.5 rounded transition-colors flex-shrink-0">
+                      <i data-lucide="chevron-right" class="w-4 h-4 transition-transform duration-200"
+                        :class="expandedDatasets[ds.dataset_id] ? 'rotate-90' : ''"></i>
+                    </button>
+                    <div class="overflow-hidden">
+                      <div class="font-mono text-[12px] text-slate-800 truncate" :title="ds.dataset_id">{{ ds.dataset_id
+                        }}
+                      </div>
+                      <div class="text-[10px] text-slate-500 mt-[2px] truncate">{{ ds.total_images }} imgs | {{
+                        formatTimeShort(ds.uploaded_at) }}</div>
+                    </div>
+                  </div>
+                  <button @click.stop="deleteDataset(ds.dataset_id)"
+                    class="text-slate-300 hover:text-rose-500 p-1 rounded-md hover:bg-rose-50 transition-colors cursor-pointer opacity-0 group-hover:opacity-100 flex-shrink-0">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+
+                <!-- Expanded Thumbnails List -->
+                <div v-if="expandedDatasets[ds.dataset_id]"
+                  class="mt-1 border-t border-slate-200/60 pt-2 pl-6 flex flex-col gap-1.5 cursor-default" @click.stop>
+                  <div v-if="expandedDatasets[ds.dataset_id].loading"
+                    class="text-[10px] text-slate-400 py-2 flex items-center gap-1">
+                    <svg class="w-3 h-3 animate-spin text-slate-400" xmlns="http://www.w3.org/2000/svg" fill="none"
+                      viewBox="0 0 24 24">
+                      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                      <path class="opacity-75" fill="currentColor"
+                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
+                      </path>
+                    </svg>
+                    {{ t('loading') }}
+                  </div>
+                  <div v-else-if="expandedDatasets[ds.dataset_id].error" class="text-[10px] text-rose-500 py-1">
+                    {{ expandedDatasets[ds.dataset_id].error }}
+                  </div>
+                  <div v-else-if="expandedDatasets[ds.dataset_id].images.length > 0"
+                    class="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1">
+                    <div v-for="img in expandedDatasets[ds.dataset_id].images" :key="img.path"
+                      class="border border-slate-200/80 rounded p-1.5 bg-white shadow-sm hover:border-primary-200 transition-colors">
+                      <div class="truncate text-[9.5px] text-slate-500 mb-1.5 font-mono" :title="img.filename">{{
+                        img.filename }}</div>
+                      <lazy-image :path="img.path"></lazy-image>
+                    </div>
+                  </div>
+                  <div v-else class="text-[10px] text-slate-400 py-1">{{ t('noImages') }}</div>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="flex flex-col gap-1.5 max-h-[30vh] overflow-y-auto">
-            <div v-if="!datasets.length"
-              class="text-[11px] text-slate-400 text-center py-2 border border-slate-100 rounded-md border-dashed">No
-              datasets found</div>
+          <!-- Reference Images (Visual Prompt) -->
+          <div
+            class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col transition-all overflow-hidden shrink-0"
+            :class="!isReferenceOpen ? '' : ''">
+            <div
+              class="px-4 py-3 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
+              :class="isReferenceOpen ? 'border-slate-100' : ''" @click="isReferenceOpen = !isReferenceOpen">
+              <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2 select-none">
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 transition-transform duration-200"
+                  :class="isReferenceOpen ? 'rotate-90' : ''"></i>
+                <i data-lucide="image" class="w-4 h-4 text-emerald-500"></i> {{ t('referenceList') }}
+              </h2>
+            </div>
 
-            <div v-for="ds in datasets" :key="ds.dataset_id"
-              class="group text-sm p-2 rounded-lg border transition-all cursor-pointer flex flex-col gap-2"
-              :class="selectedDatasets.includes(ds.image_dir) ? 'border-primary-500 bg-primary-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
-              @click="toggleDatasetSelection(ds.image_dir)">
-              <div class="flex items-center justify-between gap-2">
-                <div class="overflow-hidden flex items-center gap-1.5 flex-1">
-                  <button @click.stop="toggleDatasetExpand(ds.dataset_id)"
-                    class="text-slate-400 hover:text-slate-600 p-0.5 rounded transition-colors flex-shrink-0">
-                    <i data-lucide="chevron-right" class="w-4 h-4 transition-transform duration-200"
-                      :class="expandedDatasets[ds.dataset_id] ? 'rotate-90' : ''"></i>
-                  </button>
+            <div v-show="isReferenceOpen" class="p-4 pt-1 flex flex-col gap-3">
+              <div class="relative group shrink-0">
+                <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" accept="image/*"
+                  @change="e => handleAssetUpload(e.target, 'reference')">
+                <div
+                  class="border border-dashed border-slate-300 rounded-lg p-2.5 text-center group-hover:bg-slate-50 group-hover:border-emerald-400 transition-colors bg-slate-50/30">
+                  <p class="text-[12px] text-slate-500 font-medium">{{ t('uploadRefImage') }}</p>
+                </div>
+              </div>
+              <div class="flex flex-col gap-1.5 max-h-[15vh] overflow-y-auto">
+                <div v-for="item in referenceAssets" :key="item.path"
+                  class="group p-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2"
+                  :class="selectedReference === item.path ? 'border-emerald-500 bg-emerald-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
+                  @click="selectReference(item.path)">
                   <div class="overflow-hidden">
-                    <div class="font-mono text-[12px] text-slate-800 truncate" :title="ds.dataset_id">{{ ds.dataset_id
+                    <div class="font-medium text-[11px] text-slate-700 truncate" :title="item.filename">{{ item.filename
                       }}
                     </div>
-                    <div class="text-[10px] text-slate-500 mt-[2px] truncate">{{ ds.total_images }} imgs | {{
-                      formatTimeShort(ds.uploaded_at) }}</div>
                   </div>
+                  <button @click.stop="deleteAsset(item.path)"
+                    class="text-slate-300 hover:text-rose-500 p-1 opacity-0 group-hover:opacity-100 flex-shrink-0">
+                    <i data-lucide="trash-2" class="w-3 h-3"></i>
+                  </button>
                 </div>
-                <button @click.stop="deleteDataset(ds.dataset_id)"
-                  class="text-slate-300 hover:text-rose-500 p-1 rounded-md hover:bg-rose-50 transition-colors cursor-pointer opacity-0 group-hover:opacity-100 flex-shrink-0">
-                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                </button>
               </div>
+            </div>
+          </div>
 
-              <!-- Expanded Thumbnails List -->
-              <div v-if="expandedDatasets[ds.dataset_id]"
-                class="mt-1 border-t border-slate-200/60 pt-2 pl-6 flex flex-col gap-1.5 cursor-default" @click.stop>
-                <div v-if="expandedDatasets[ds.dataset_id].loading"
-                  class="text-[10px] text-slate-400 py-2 flex items-center gap-1">
-                  <svg class="w-3 h-3 animate-spin text-slate-400" xmlns="http://www.w3.org/2000/svg" fill="none"
-                    viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
-                    </path>
-                  </svg>
-                  Loading...
+          <!-- Template Patches (Crops) -->
+          <div
+            class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col transition-all overflow-hidden"
+            :class="isPatchOpen ? 'flex-1 min-h-[150px]' : 'shrink-0'">
+            <div
+              class="px-4 py-3 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
+              :class="isPatchOpen ? 'border-slate-100' : ''" @click="isPatchOpen = !isPatchOpen">
+              <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2 select-none">
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 transition-transform duration-200"
+                  :class="isPatchOpen ? 'rotate-90' : ''"></i>
+                <i data-lucide="scissors" class="w-4 h-4 text-amber-500"></i> {{ t('patchAssets') }}
+              </h2>
+              <span v-show="selectedTemplates.length"
+                class="text-[10px] text-amber-600 bg-amber-50 border border-amber-100 px-1.5 py-0.5 rounded">{{
+                t('selected') }} {{ selectedTemplates.length }}</span>
+            </div>
+
+            <div v-show="isPatchOpen" class="p-4 pt-1 flex flex-col gap-3 flex-1 min-h-0">
+              <div class="relative group shrink-0">
+                <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" accept="image/*"
+                  @change="e => handleAssetUpload(e.target, 'template')">
+                <div
+                  class="border border-dashed border-slate-300 rounded-lg p-2.5 text-center group-hover:bg-slate-50 group-hover:border-amber-400 transition-colors bg-slate-50/30">
+                  <p class="text-[12px] text-slate-500 font-medium">{{ t('uploadPatch') }}</p>
                 </div>
-                <div v-else-if="expandedDatasets[ds.dataset_id].error" class="text-[10px] text-rose-500 py-1">
-                  {{ expandedDatasets[ds.dataset_id].error }}
-                </div>
-                <div v-else-if="expandedDatasets[ds.dataset_id].images.length > 0"
-                  class="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1">
-                  <div v-for="img in expandedDatasets[ds.dataset_id].images" :key="img.path"
-                    class="border border-slate-200/80 rounded p-1.5 bg-white shadow-sm hover:border-primary-200 transition-colors">
-                    <div class="truncate text-[9.5px] text-slate-500 mb-1.5 font-mono" :title="img.filename">{{
-                      img.filename }}</div>
-                    <lazy-image :path="img.path"></lazy-image>
+              </div>
+              <div class="flex flex-col gap-1.5 overflow-y-auto flex-1 custom-scrollbar">
+                <div v-for="item in templateAssets" :key="item.path"
+                  class="group p-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2"
+                  :class="selectedTemplates.includes(item.path) ? 'border-amber-500 bg-amber-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
+                  @click="toggleTemplateSelection(item.path)">
+                  <div class="overflow-hidden">
+                    <div class="font-medium text-[11px] text-slate-700 truncate" :title="item.filename">{{ item.filename
+                      }}
+                    </div>
                   </div>
-                </div>
-                <div v-else class="text-[10px] text-slate-400 py-1">No images available</div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Reference Images (Visual Prompt) -->
-        <div class="bg-surface rounded-xl border border-slate-200 shadow-sm p-4 flex flex-col gap-3">
-          <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2">
-            <i data-lucide="image" class="w-4 h-4 text-emerald-500"></i> Reference List
-          </h2>
-          <div class="relative group">
-            <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" accept="image/*"
-              @change="e => handleAssetUpload(e.target, 'reference')">
-            <div
-              class="border border-dashed border-slate-300 rounded-lg p-2.5 text-center group-hover:bg-slate-50 group-hover:border-emerald-400 transition-colors bg-slate-50/30">
-              <p class="text-[12px] text-slate-500 font-medium">Upload Target Image</p>
-            </div>
-          </div>
-          <div class="flex flex-col gap-1.5 max-h-[15vh] overflow-y-auto">
-            <div v-for="item in referenceAssets" :key="item.path"
-              class="group p-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2"
-              :class="selectedReference === item.path ? 'border-emerald-500 bg-emerald-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
-              @click="selectReference(item.path)">
-              <div class="overflow-hidden">
-                <div class="font-medium text-[11px] text-slate-700 truncate" :title="item.filename">{{ item.filename }}
+                  <button @click.stop="deleteAsset(item.path)"
+                    class="text-slate-300 hover:text-rose-500 p-1 opacity-0 group-hover:opacity-100 flex-shrink-0">
+                    <i data-lucide="trash-2" class="w-3 h-3"></i>
+                  </button>
                 </div>
               </div>
-              <button @click.stop="deleteAsset(item.path)"
-                class="text-slate-300 hover:text-rose-500 p-1 opacity-0 group-hover:opacity-100 flex-shrink-0">
-                <i data-lucide="trash-2" class="w-3 h-3"></i>
-              </button>
             </div>
           </div>
-        </div>
-
-        <!-- Template Patches (Crops) -->
-        <div
-          class="bg-surface rounded-xl border border-slate-200 shadow-sm p-4 flex flex-col gap-3 flex-1 min-h-[150px]">
-          <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2">
-            <i data-lucide="scissors" class="w-4 h-4 text-amber-500"></i> Patch Assets
-            <span class="text-[10px] text-amber-600 bg-amber-50 border border-amber-100 px-1.5 py-0.5 rounded">已选 {{ selectedTemplates.length }}</span>
-          </h2>
-          <div class="relative group">
-            <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" accept="image/*"
-              @change="e => handleAssetUpload(e.target, 'template')">
-            <div
-              class="border border-dashed border-slate-300 rounded-lg p-2.5 text-center group-hover:bg-slate-50 group-hover:border-amber-400 transition-colors bg-slate-50/30">
-              <p class="text-[12px] text-slate-500 font-medium">Upload Crop/Patch Image</p>
-            </div>
-          </div>
-          <div class="flex flex-col gap-1.5 overflow-y-auto flex-1">
-            <div v-for="item in templateAssets" :key="item.path"
-              class="group p-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2"
-              :class="selectedTemplates.includes(item.path) ? 'border-amber-500 bg-amber-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
-              @click="toggleTemplateSelection(item.path)">
-              <div class="overflow-hidden">
-                <div class="font-medium text-[11px] text-slate-700 truncate" :title="item.filename">{{ item.filename }}
-                </div>
-              </div>
-              <button @click.stop="deleteAsset(item.path)"
-                class="text-slate-300 hover:text-rose-500 p-1 opacity-0 group-hover:opacity-100 flex-shrink-0">
-                <i data-lucide="trash-2" class="w-3 h-3"></i>
-              </button>
-            </div>
-          </div>
-        </div>
 
       </aside>
 
@@ -267,153 +508,9 @@
       <section
         class="col-span-12 2xl:col-span-8 xl:col-span-6 lg:col-span-6 flex flex-col h-full rounded-xl shadow-sm border border-slate-200 bg-surface overflow-hidden">
 
-        <!-- Mode Tabs -->
-        <div class="flex border-b border-slate-200 bg-slate-50/50 pt-2 px-2 overflow-x-auto shrink-0">
-          <button v-for="t in tabs" :key="t.id" @click="activeTab = t.id"
-            class="px-5 py-3 text-[13px] font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap"
-            :class="activeTab === t.id ? 'border-primary-500 text-primary-600 bg-white rounded-t-lg' : 'border-transparent text-slate-500 hover:text-slate-700 hover:bg-slate-100/50 rounded-t-lg'">
-            {{ t.label }}
-          </button>
-        </div>
+        <!-- Main Canvas takes full height now -->
 
-        <!-- Details config -->
-        <div class="p-4 border-b border-slate-100 bg-white shrink-0">
-          <details class="group">
-            <summary
-              class="flex items-center gap-2 cursor-pointer list-none text-[12px] font-mono text-slate-500 hover:text-slate-800 transition-colors select-none w-fit">
-              <i data-lucide="chevron-right" class="w-3.5 h-3.5 transition-transform group-open:rotate-90"></i>
-              Advanced Settings
-            </summary>
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4 text-[12px]">
-              <label class="flex flex-col gap-1">
-                <span class="text-slate-500 font-medium">Confidence</span>
-                <input type="number" v-model.number="config.conf" step="0.01" min="0" max="1"
-                  class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-slate-500 font-medium">Label</span>
-                <input type="text" v-model="config.prompt_label"
-                  class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
-              </label>
-              <template v-if="activeTab === 'template'">
-                <label class="flex flex-col gap-1 md:col-span-2">
-                  <span class="text-slate-500 font-medium">模板提示模式</span>
-                  <select v-model="config.template_prompt_mode"
-                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
-                    <option value="paste">贴图模式（当前默认）</option>
-                    <option value="stitch">拼图模式（示例图 + 待标注图上下拼接）</option>
-                  </select>
-                </label>
-                <template v-if="config.template_prompt_mode === 'paste'">
-                <label class="flex flex-col gap-1">
-                  <span class="text-slate-500 font-medium">Paste X Offset</span>
-                  <input type="number" v-model.number="config.paste_x"
-                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
-                </label>
-                <label class="flex flex-col gap-1">
-                  <span class="text-slate-500 font-medium">Paste Y Offset</span>
-                  <input type="number" v-model.number="config.paste_y"
-                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
-                </label>
-                <label class="flex flex-col gap-1 md:col-span-2">
-                  <span class="text-slate-500 font-medium">Paste Filter IoU</span>
-                  <input type="number" v-model.number="config.paste_filter_iou" step="0.01" min="0" max="1"
-                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
-                </label>
-                <label class="flex items-center gap-2 md:col-span-2">
-                  <input type="checkbox" v-model="config.reference_preview_enabled"
-                    class="w-3.5 h-3.5 text-primary-600 rounded">
-                  <span class="text-slate-600 font-medium">Reference 画框后自动分割预览</span>
-                </label>
-                <label class="flex items-center gap-2 md:col-span-2">
-                  <input type="checkbox" v-model="config.auto_similar_examples"
-                    class="w-3.5 h-3.5 text-primary-600 rounded">
-                  <span class="text-slate-600 font-medium">自动分割相似示例（取消后仅分割框选示例）</span>
-                </label>
-                <label class="flex flex-col gap-1">
-                  <span class="text-slate-500 font-medium">Patch 前缀</span>
-                  <input type="text" v-model="config.example_patch_prefix"
-                    class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm">
-                </label>
-                </template>
-                <label class="flex items-center gap-2 md:col-span-2">
-                  <input type="checkbox" v-model="config.sliding_window_enabled"
-                    class="w-3.5 h-3.5 text-primary-600 rounded">
-                  <span class="text-slate-600 font-medium">滑窗标注（默认开启，适合长条/大图）</span>
-                </label>
-                <div v-if="config.sliding_window_enabled"
-                  class="md:col-span-4 grid grid-cols-2 md:grid-cols-4 gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50/60">
-                  <label class="flex flex-col gap-1 md:col-span-2">
-                    <span class="text-slate-500 font-medium">滑窗模式</span>
-                    <select v-model="config.sliding_window_mode"
-                      class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
-                      <option value="strip">选项1：横向长条图（窗口=高度）</option>
-                      <option value="large">选项2：大图（自定义窗口）</option>
-                    </select>
-                  </label>
-                  <label class="flex flex-col gap-1">
-                    <span class="text-slate-500 font-medium">合并去重 IoU</span>
-                    <input type="number" v-model.number="config.merge_iou" step="0.01" min="0" max="1"
-                      class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
-                  </label>
-                  <template v-if="config.sliding_window_mode === 'strip'">
-                    <label class="flex flex-col gap-1">
-                      <span class="text-slate-500 font-medium">横向重叠比例</span>
-                      <input type="number" v-model.number="config.strip_overlap_ratio" step="0.01" min="0" max="0.95"
-                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
-                    </label>
-                  </template>
-                  <template v-else>
-                    <label class="flex flex-col gap-1">
-                      <span class="text-slate-500 font-medium">窗口宽</span>
-                      <input type="number" v-model.number="config.large_window_width" step="1" min="64" max="8192"
-                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
-                    </label>
-                    <label class="flex flex-col gap-1">
-                      <span class="text-slate-500 font-medium">窗口高</span>
-                      <input type="number" v-model.number="config.large_window_height" step="1" min="64" max="8192"
-                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
-                    </label>
-                    <label class="flex flex-col gap-1">
-                      <span class="text-slate-500 font-medium">横向重叠比例</span>
-                      <input type="number" v-model.number="config.large_overlap_x_ratio" step="0.01" min="0" max="0.95"
-                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
-                    </label>
-                    <label class="flex flex-col gap-1">
-                      <span class="text-slate-500 font-medium">纵向重叠比例</span>
-                      <input type="number" v-model.number="config.large_overlap_y_ratio" step="0.01" min="0" max="0.95"
-                        class="border border-slate-200 rounded p-1.5 focus:border-primary-500 outline-none text-slate-700 shadow-sm bg-white">
-                    </label>
-                  </template>
-                </div>
-                <label class="flex items-center gap-2 md:col-span-2">
-                  <input type="checkbox" v-model="config.save_visualization"
-                    class="w-3.5 h-3.5 text-primary-600 rounded">
-                  <span class="text-slate-600 font-medium">保存贴图中间结果（预览图）</span>
-                </label>
-                <label class="flex items-center gap-2 md:col-span-2">
-                  <input type="checkbox" v-model="config.save_result_visualization"
-                    class="w-3.5 h-3.5 text-primary-600 rounded">
-                  <span class="text-slate-600 font-medium">保存预测结果图像</span>
-                </label>
-                <label v-if="config.template_prompt_mode === 'paste'" class="flex items-center gap-2 md:col-span-2">
-                  <input type="checkbox" v-model="config.exclude_paste_instance"
-                    class="w-3.5 h-3.5 text-primary-600 rounded">
-                  <span class="text-slate-600 font-medium">自动过滤贴图本体实例</span>
-                </label>
-                <label v-if="config.template_prompt_mode === 'stitch'" class="flex items-center gap-2 md:col-span-2">
-                  <span class="text-slate-500 font-medium">拼图模式说明：使用示例图与待标注图上下拼接，不会遮挡目标。</span>
-                </label>
-              </template>
-              <label class="flex items-center gap-2 md:col-span-2 pt-5">
-                <input type="checkbox" v-model="config.recursive" class="w-3.5 h-3.5 text-primary-600 rounded">
-                <span class="text-slate-600 font-medium">Recursive Subdirs</span>
-              </label>
-            </div>
-          </details>
-        </div>
-
-        <!-- Visual / Template Mode -->
+        <!-- Visual / Template Mode Canvas -->
         <div v-show="activeTab === 'template' || activeTab === 'visual'"
           class="flex-1 bg-slate-100 flex flex-col relative overflow-hidden p-4">
           <div class="bg-white rounded-lg shadow-inner w-full h-full border border-slate-200 overflow-auto relative"
@@ -429,8 +526,8 @@
             <div v-if="!canvasImageLoaded"
               class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-slate-400 font-mono text-sm bg-slate-50/50">
               <i data-lucide="image" class="w-10 h-10 opacity-30 mb-3 text-primary-500"></i>
-              <p v-if="activeTab === 'visual'">Upload an image below to draw target boxes</p>
-              <p v-else>Select a Reference Asset from the left panel to draw bounding boxes.</p>
+              <p v-if="activeTab === 'visual'">{{ t('uploadSourceHint') }}</p>
+              <p v-else>{{ t('selectRefHint') }}</p>
             </div>
           </div>
 
@@ -449,265 +546,280 @@
             <div class="text-xs font-mono text-slate-500">Zoom {{ canvasZoomPercent }}</div>
             <div class="w-px h-4 bg-slate-200"></div>
             <template v-if="activeTab === 'template' && selectedReference && activeBox">
-              <button @click="requestReferencePreview(false)"
-                :disabled="previewBusy"
+              <button @click="requestReferencePreview(false)" :disabled="previewBusy"
                 class="text-xs font-medium text-slate-600 hover:text-primary-600 transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50">
-                <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> {{ previewBusy ? '预览中' : '更新预览' }}
+                <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> {{ previewBusy ? t('previewing') :
+                t('updatePreview') }}
               </button>
-              <button @click="requestReferencePreview(true)"
-                :disabled="previewBusy"
+              <button @click="requestReferencePreview(true)" :disabled="previewBusy"
                 class="text-xs font-medium text-amber-600 hover:text-amber-700 transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50">
-                <i data-lucide="save" class="w-3.5 h-3.5"></i> 保存到Patch Assets
+                <i data-lucide="save" class="w-3.5 h-3.5"></i> {{ t('saveToPatch') }}
               </button>
-              <span class="text-[11px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-100 rounded px-2 py-0.5">
+              <span
+                class="text-[11px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-100 rounded px-2 py-0.5">
                 {{ previewInstances.length }} inst
               </span>
               <div class="w-px h-4 bg-slate-200"></div>
             </template>
             <button @click="clearBox"
               class="text-xs font-medium text-slate-500 hover:text-rose-500 transition-colors flex items-center gap-1 cursor-pointer">
-              <i data-lucide="x" class="w-3.5 h-3.5"></i> Reset
+              <i data-lucide="x" class="w-3.5 h-3.5"></i> {{ t('reset') }}
             </button>
           </div>
         </div>
 
         <!-- Text / Points View -->
         <div v-show="activeTab === 'text'" class="p-6 flex-1 bg-slate-50">
-          <label class="block text-[13px] font-semibold text-slate-700 mb-2">Text Prompts (Comma Separated)</label>
+          <label class="block text-[13px] font-semibold text-slate-700 mb-2">{{ t('textPromptLabel') }}</label>
           <textarea v-model="config.prompt"
             class="w-full h-40 border border-slate-200 rounded-xl p-4 text-[13px] outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100 font-mono resize-y shadow-sm bg-white"
-            placeholder="person, helmet, car"></textarea>
+            :placeholder="t('textPromptPlaceholder')"></textarea>
         </div>
 
-        <!-- Bottom Action Bar -->
-        <div
-          class="p-4 border-t border-slate-200 bg-white flex items-center justify-between shrink-0 shadow-[0_-1px_3px_0_rgba(0,0,0,0.02)]">
+  <!-- Bottom Action Bar -->
+  <div
+    class="p-3 border-t border-slate-200 bg-white flex items-center justify-between shrink-0 shadow-[0_-1px_3px_0_rgba(0,0,0,0.02)]">
 
-          <div class="text-[12px] flex items-center gap-3">
-            <div v-if="activeTab === 'visual'" class="relative">
-              <input type="file" ref="singleImageUpload" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                accept="image/*" @change="e => loadSingleVisualImage(e.target)">
-              <button
-                class="bg-indigo-50 text-primary-600 px-4 py-2 rounded-lg font-medium border border-indigo-100 hover:bg-indigo-100 transition-colors flex items-center gap-2">
-                <i data-lucide="upload" class="w-3.5 h-3.5"></i> Upload Source Image
-              </button>
-            </div>
-            <template v-else>
-              <span v-if="selectedDatasets.length"
-                class="text-slate-600 font-medium bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200">
-                <span class="text-primary-600 font-bold mr-1">{{ selectedDatasets.length }}</span> Dataset(s) Target
-              </span>
-              <span v-else
-                class="text-rose-500 flex items-center gap-1.5 font-medium bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-100">
-                <i data-lucide="alert-circle" class="w-3.5 h-3.5"></i> Target Required
-              </span>
-            </template>
-          </div>
+    <div class="text-[12px] flex items-center gap-3">
+      <div v-if="activeTab === 'visual'" class="relative">
+        <input type="file" ref="singleImageUpload" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+          accept="image/*" @change="e => loadSingleVisualImage(e.target)">
+        <button
+          class="bg-indigo-50 text-primary-600 px-4 py-2 rounded-lg font-medium border border-indigo-100 hover:bg-indigo-100 transition-colors flex items-center gap-2">
+          <i data-lucide="upload" class="w-3.5 h-3.5"></i> {{ t('uploadSource') }}
+        </button>
+      </div>
+      <template v-else>
+        <span v-if="selectedDatasets.length"
+          class="text-slate-600 font-medium bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200">
+          <span class="text-primary-600 font-bold mr-1">{{ selectedDatasets.length }}</span> {{
+          t('datasetsTarget') }}
+        </span>
+        <span v-else
+          class="text-rose-500 flex items-center gap-1.5 font-medium bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-100">
+          <i data-lucide="alert-circle" class="w-3.5 h-3.5"></i> {{ t('targetRequired') }}
+        </span>
+      </template>
+    </div>
 
-          <button @click="submitTask" :disabled="!canSubmit"
-            class="bg-cta-500 hover:bg-cta-600 disabled:bg-slate-200 disabled:text-slate-400 disabled:border-slate-300 text-white px-6 py-2 rounded-lg font-semibold text-[13px] shadow-sm transition-all flex items-center gap-2 cursor-pointer border border-transparent">
-            <i data-lucide="play" class="w-4 h-4"></i> Run {{ activeTabLabel }}
-          </button>
-        </div>
-      </section>
+    <button @click="submitTask" :disabled="!canSubmit"
+      class="bg-cta-500 hover:bg-cta-600 disabled:bg-slate-200 disabled:text-slate-400 disabled:border-slate-300 text-white px-6 py-2 rounded-lg font-semibold text-[13px] shadow-sm transition-all flex items-center gap-2 cursor-pointer border border-transparent">
+      <i data-lucide="play" class="w-4 h-4"></i> {{ t('run') }} {{ activeTabLabel }}
+    </button>
+  </div>
+  </section>
 
-      <!-- Right Sidebar: Live Dashboard & Logs -->
-      <aside
-        class="col-span-12 2xl:col-span-2 xl:col-span-3 lg:col-span-3 flex flex-col gap-4 h-full border border-transparent overflow-hidden">
+  <!-- Right Sidebar: Live Dashboard & Logs -->
+  <aside
+    class="col-span-12 2xl:col-span-2 xl:col-span-3 lg:col-span-3 flex flex-col gap-3 h-full border border-transparent overflow-hidden">
 
-        <!-- Live Status Module -->
-        <div
-          class="bg-primary-950 text-white rounded-xl shadow-md p-4 flex flex-col gap-3 relative overflow-hidden shrink-0 border border-primary-900 h-[188px]">
-          <!-- Subtle background glow -->
-          <div class="absolute -right-10 -top-10 w-32 h-32 bg-primary-500/20 blur-2xl rounded-full pointer-events-none">
-          </div>
+    <!-- Live Status Module (System Monitor) — reduced height -->
+    <div
+      class="bg-primary-950 text-white rounded-xl shadow-md p-3 flex flex-col gap-2 relative overflow-hidden shrink-0 border border-primary-900 h-[172px]">
+      <!-- Subtle background glow -->
+      <div class="absolute -right-10 -top-10 w-32 h-32 bg-primary-500/20 blur-2xl rounded-full pointer-events-none">
+      </div>
 
-          <h2 class="font-mono font-medium text-[12px] text-primary-300 flex items-center gap-2 z-10">
-            <i data-lucide="activity" class="w-3.5 h-3.5"></i> System Monitor
-          </h2>
+      <h2 class="font-mono font-medium text-[11px] text-primary-300 flex items-center gap-2 z-10">
+        <i data-lucide="activity" class="w-3.5 h-3.5"></i> {{ t('systemMonitor') }}
+      </h2>
+      <div class="z-10 flex items-center justify-between gap-2">
+        <span class="text-[10px] text-primary-300/85 font-medium">{{ t('modelStatus') }}</span>
+        <span :title="modelStatusTitle"
+          class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[9.5px] font-semibold border"
+          :class="modelStatusPillClass">
+          <span class="w-1.5 h-1.5 rounded-full" :class="modelStatusDotClass"></span>
+          {{ modelStatusText }}
+        </span>
+      </div>
 
-          <div v-if="activeJob" class="flex flex-col gap-2 z-10 flex-1 min-h-0 overflow-y-auto pr-1">
-            <div class="flex justify-between items-end gap-2">
-              <div class="font-mono text-[10px] text-primary-400 truncate w-32 tracking-wider"
-                :title="activeJob.job_id">{{ activeJob.job_id }}</div>
-              <div class="flex items-center gap-1.5">
-                <button
-                  v-if="activeJob.status === 'running' || activeJob.status === 'cancelling' || activeJob.status === 'queued'"
-                  @click="stopJob(activeJob)"
-                  :disabled="stoppingJobId === activeJob.job_id"
-                  class="text-[9px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 disabled:opacity-50 border border-amber-300/30 cursor-pointer">
-                  {{ stoppingJobId === activeJob.job_id ? '停止中...' : '停止' }}
-                </button>
-                <div
-                  class="text-[9px] font-bold tracking-widest uppercase px-2 py-0.5 rounded bg-black/30 border border-white/10"
-                  :class="{
+      <div v-if="activeJob" class="flex flex-col gap-1.5 z-10 flex-1 min-h-0 overflow-y-auto pr-1">
+        <div class="flex justify-between items-end gap-2">
+          <div class="font-mono text-[10px] text-primary-400 truncate w-32 tracking-wider" :title="activeJob.job_id">{{
+            activeJob.job_id }}</div>
+          <div class="flex items-center gap-1.5">
+            <button
+              v-if="activeJob.status === 'running' || activeJob.status === 'cancelling' || activeJob.status === 'queued'"
+              @click="stopJob(activeJob)" :disabled="stoppingJobId === activeJob.job_id"
+              class="text-[9px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 disabled:opacity-50 border border-amber-300/30 cursor-pointer">
+              {{ stoppingJobId === activeJob.job_id ? t('stopping') : t('stop') }}
+            </button>
+            <div
+              class="text-[9px] font-bold tracking-widest uppercase px-2 py-0.5 rounded bg-black/30 border border-white/10"
+              :class="{
                     'text-cta-400 border-cta-400/30': activeJob.status==='completed',
                     'text-amber-400 border-amber-400/30': activeJob.status==='running' || activeJob.status==='cancelling' || activeJob.status==='queued',
                     'text-slate-300 border-slate-300/30': activeJob.status==='cancelled' || activeJob.status==='idle',
                     'text-rose-400 border-rose-400/30': activeJob.status==='failed'
                   }">
-                  {{ activeJob.status }}
-                </div>
-              </div>
+              {{ activeJob.status }}
             </div>
-            <div class="text-3xl font-light tracking-tight mt-1 flex items-baseline gap-1">
-              <span>{{ activeJob.processed_images || 0 }}</span>
-              <span class="text-primary-400 text-sm font-normal tracking-normal">/ {{ activeJob.total_images || 0
-                }}</span>
-            </div>
-            <div class="bg-black/40 h-1.5 rounded-full overflow-hidden mt-2 border border-white/5">
-              <div class="h-full transition-all duration-300"
-                :class="(activeJob.status === 'failed' || activeJob.status === 'cancelled') ? 'bg-rose-500' : 'bg-primary-500 shadow-[0_0_10px_rgba(99,102,241,0.8)]'"
-                :style="{ width: Math.max(0, Math.min(100, activeJob.progress || 0)) + '%' }"></div>
-            </div>
-            <p class="text-[10px] text-primary-300/80 mt-1 font-mono truncate">{{ activeJob.message || 'Waiting for stream...' }}</p>
           </div>
-          <div v-else class="text-[11px] text-primary-400/50 font-mono italic z-10 flex-1 flex items-center">No active
-            processes</div>
         </div>
+        <div class="text-2xl font-light tracking-tight flex items-baseline gap-1">
+          <span>{{ activeJob.processed_images || 0 }}</span>
+          <span class="text-primary-400 text-sm font-normal tracking-normal">/ {{ activeJob.total_images || 0
+            }}</span>
+        </div>
+        <div class="bg-black/40 h-1.5 rounded-full overflow-hidden border border-white/5">
+          <div class="h-full transition-all duration-300"
+            :class="(activeJob.status === 'failed' || activeJob.status === 'cancelled') ? 'bg-rose-500' : 'bg-primary-500 shadow-[0_0_10px_rgba(99,102,241,0.8)]'"
+            :style="{ width: Math.max(0, Math.min(100, activeJob.progress || 0)) + '%' }"></div>
+        </div>
+        <p class="text-[9.5px] text-primary-300/80 font-mono truncate">{{ activeJob.message || t('waitingStream') }}
+        </p>
+      </div>
+      <div v-else class="text-[11px] text-primary-400/50 font-mono italic z-10 flex-1 flex items-center">{{
+        t('noActiveProcess') }}</div>
+    </div>
 
-        <!-- Job History & Results Module -->
-        <div class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col flex-1 overflow-hidden">
-          <div class="border-b border-slate-100 p-3 flex justify-between items-center bg-slate-50/50">
-            <h2 class="font-mono font-medium text-[12px] text-slate-600 flex items-center gap-1.5">
-              <i data-lucide="history" class="w-3.5 h-3.5"></i> Job History
-              <span v-if="selectedJobCount > 0" class="text-[10px] text-amber-600">({{ selectedJobCount }} selected)</span>
-            </h2>
-            <div class="flex items-center gap-2">
-              <button @click="toggleSelectAllJobs"
-                :disabled="!jobs.length"
-                class="text-[10px] bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 text-slate-700 px-2 py-1 rounded font-semibold transition-colors cursor-pointer">
-                {{ allSelectableSelected ? '取消全选' : '全选可删除' }}
-              </button>
-              <button @click="batchDeleteSelectedJobs"
-                :disabled="selectedJobCount === 0 || isBatchDeleting"
-                class="text-[10px] bg-rose-50 border border-rose-200 hover:bg-rose-100 disabled:opacity-50 text-rose-600 px-2 py-1 rounded font-semibold transition-colors cursor-pointer">
-                {{ isBatchDeleting ? '批量删除中...' : '批量删除' }}
-              </button>
-              <button @click="downloadResult" :disabled="!activeJob || activeJob.status !== 'completed' || isDownloading"
-                class="text-[10px] bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-700 px-2 py-1 rounded font-semibold transition-colors cursor-pointer flex items-center gap-1 uppercase tracking-wider">
-                <i data-lucide="download" class="w-3 h-3"></i> {{ isDownloading ? 'Zip...' : 'DL ZIP' }}
-              </button>
-            </div>
-          </div>
+    <!-- Job History & Results Module -->
+    <div class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col flex-1 overflow-hidden">
+      <!-- Header: compact button row -->
+      <div class="border-b border-slate-100 px-3 py-2 flex justify-between items-center bg-slate-50/50">
+        <h2 class="font-mono font-medium text-[12px] text-slate-600 flex items-center gap-1.5">
+          <i data-lucide="history" class="w-3.5 h-3.5"></i> {{ t('jobHistory') }}
+          <span v-if="selectedJobCount > 0" class="text-[10px] text-amber-600">({{ selectedJobCount }})</span>
+        </h2>
+        <div class="flex items-center gap-1.5">
+          <!-- Select All toggle (icon + count only) -->
+          <button @click="toggleSelectAllJobs" :disabled="!jobs.length"
+            :title="allSelectableSelected ? t('deselectAll') : t('selectAll')"
+            class="text-[10px] bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-40 text-slate-600 px-1.5 py-1 rounded transition-colors cursor-pointer flex items-center gap-1">
+            <i data-lucide="check-square" class="w-3.5 h-3.5"></i>
+          </button>
+          <!-- Batch Delete -->
+          <button @click="batchDeleteSelectedJobs" :disabled="selectedJobCount === 0 || isBatchDeleting"
+            :title="t('batchDelete')"
+            class="text-[10px] bg-rose-50 border border-rose-200 hover:bg-rose-100 disabled:opacity-40 text-rose-600 px-1.5 py-1 rounded transition-colors cursor-pointer flex items-center gap-1">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span v-if="isBatchDeleting">...</span>
+            <span v-else-if="selectedJobCount > 0">{{ selectedJobCount }}</span>
+          </button>
+        </div>
+      </div>
 
-          <div class="overflow-y-auto flex-1 p-2 flex flex-col gap-1.5" id="jobsContainer">
-            <div v-if="!jobs.length" class="text-[11px] font-mono text-slate-400 text-center p-4">Empty</div>
-            <div v-for="job in jobs" :key="job.job_id"
-              class="p-2.5 rounded-lg border text-[11px] transition-colors relative"
-              :class="(activeJob && activeJob.job_id === job.job_id) ? 'border-primary-500 bg-primary-50/40 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'">
+      <div class="overflow-y-auto flex-1 p-2 flex flex-col gap-1.5" id="jobsContainer">
+        <div v-if="!jobs.length" class="text-[11px] font-mono text-slate-400 text-center p-4">{{ t('empty') }}</div>
+        <div v-for="job in jobs" :key="job.job_id"
+          class="p-2.5 rounded-lg border text-[11px] transition-colors relative"
+          :class="(activeJob && activeJob.job_id === job.job_id) ? 'border-primary-500 bg-primary-50/40 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'">
 
-              <!-- Header -->
-              <div class="cursor-pointer font-mono" @click="toggleJob(job)">
-                <div class="flex justify-between items-center mb-1 text-slate-800">
-                  <div class="flex items-center gap-1.5">
-                    <input type="checkbox"
-                      :checked="isJobSelected(job.job_id)"
-                      :disabled="job.status === 'running' || job.status === 'cancelling'"
-                      @click.stop="toggleJobSelection(job)"
-                      class="w-3.5 h-3.5 rounded border-slate-300 text-primary-600 focus:ring-primary-500/40 disabled:opacity-40 cursor-pointer">
-                    <i data-lucide="chevron-right" class="w-3.5 h-3.5 transition-transform text-slate-400"
-                      :class="{'rotate-90': activeJob && activeJob.job_id === job.job_id}"></i>
-                    <span class="font-semibold">{{ job.job_id.slice(0, 8) }}</span>
-                  </div>
-                  <span class="font-medium"
-                    :class="{
+          <!-- Header -->
+          <div class="cursor-pointer font-mono" @click="toggleJob(job)">
+            <div class="flex justify-between items-center mb-1 text-slate-800">
+              <div class="flex items-center gap-1.5">
+                <input type="checkbox" :checked="isJobSelected(job.job_id)"
+                  :disabled="job.status === 'running' || job.status === 'cancelling'"
+                  @click.stop="toggleJobSelection(job)"
+                  class="w-3.5 h-3.5 rounded border-slate-300 text-primary-600 focus:ring-primary-500/40 disabled:opacity-40 cursor-pointer">
+                <i data-lucide="chevron-right" class="w-3.5 h-3.5 transition-transform text-slate-400"
+                  :class="{'rotate-90': activeJob && activeJob.job_id === job.job_id}"></i>
+                <span class="font-semibold">{{ job.job_id.slice(0, 8) }}</span>
+              </div>
+              <span class="font-medium" :class="{
                       'text-cta-600': job.status==='completed',
                       'text-amber-600': job.status==='running' || job.status==='cancelling' || job.status==='queued',
                       'text-slate-500': job.status==='cancelled',
                       'text-rose-600': job.status==='failed'
                     }">{{
-                    job.status }}</span>
-                </div>
-                <div class="text-[9.5px] text-slate-500 truncate pl-5">{{ job.job_type }} | {{
-                  formatTimeShort(job.created_at) }}</div>
-              </div>
+                job.status }}</span>
+            </div>
+            <div class="text-[9.5px] text-slate-500 truncate pl-5">{{ job.job_type }} | {{
+              formatTimeShort(job.created_at) }}</div>
+          </div>
 
-              <!-- Expandable Results -->
-              <div v-if="activeJob && activeJob.job_id === job.job_id"
-                class="mt-2 border-t border-primary-100/60 pt-2 pl-4 flex flex-col gap-2 relative">
-                <div class="flex gap-2 relative z-10 w-full mb-1">
-                  <button @click.stop="resultViewTab = 'pasted'"
-                    :class="resultViewTab === 'pasted' ? 'bg-primary-500 text-white border-primary-500' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'"
-                    class="flex-1 py-1 rounded text-[10px] font-sans font-medium transition-colors border">中间贴图</button>
-                  <button @click.stop="resultViewTab = 'prediction'"
-                    :class="resultViewTab === 'prediction' ? 'bg-primary-500 text-white border-primary-500' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'"
-                    class="flex-1 py-1 rounded text-[10px] font-sans font-medium transition-colors border">预测结果</button>
-                </div>
-                <div class="flex gap-2 justify-end mb-1">
-                  <button @click.stop="stopJob(job)"
-                    :disabled="(job.status !== 'running' && job.status !== 'cancelling' && job.status !== 'queued') || stoppingJobId === job.job_id"
-                    class="text-[10px] bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-700 px-2 py-1 rounded font-semibold transition-colors cursor-pointer">
-                    {{ stoppingJobId === job.job_id ? '停止中...' : '停止任务' }}
-                  </button>
-                  <button @click.stop="downloadJobResult(job)" :disabled="job.status !== 'completed' || isDownloading"
-                    class="text-[10px] bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-slate-700 px-2 py-1 rounded font-semibold transition-colors cursor-pointer">
-                    下载 ZIP
-                  </button>
-                  <button @click.stop="deleteJob(job)"
-                    :disabled="job.status === 'running' || job.status === 'cancelling' || deletingJobId === job.job_id"
-                    class="text-[10px] bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-600 px-2 py-1 rounded font-semibold transition-colors cursor-pointer">
-                    {{ deletingJobId === job.job_id ? '删除中...' : '删除记录' }}
-                  </button>
-                </div>
-                <div v-if="activeJob.results && activeJob.results.length"
-                  class="flex flex-col gap-2 max-h-64 overflow-y-auto pr-1">
-                  <div v-for="(res, idx) in activeJob.results" :key="idx"
-                    class="border border-slate-200/80 rounded p-1.5 bg-white shadow-sm hover:border-primary-200 transition-colors">
-                    <div
-                      class="truncate text-[9.5px] text-slate-500 mb-1.5 font-mono flex justify-between items-center">
-                      <span class="truncate pr-2 text-slate-700">{{ res.image_name }}</span>
-                      <div class="flex items-center gap-1">
-                        <span v-if="res.num_instances !== undefined"
-                          class="bg-indigo-50 text-primary-600 px-1.5 py-0.5 rounded mr-1">Inst: {{ res.num_instances
-                          }}</span>
-                      </div>
-                    </div>
-                    <div
-                      :title="getResultImagePath(res) ? buildExternalViewerUrl(getResultImagePath(res)) : ''"
-                      :class="getResultImagePath(res) ? 'cursor-pointer' : ''"
-                      @click.stop="getResultImagePath(res) && openExternalViewer(res)">
-                      <lazy-image v-if="resultViewTab === 'pasted'" :path="res.pasted_preview_path"
-                        :base-dir="activeJob.output_dir"></lazy-image>
-                      <lazy-image v-if="resultViewTab === 'prediction'" :path="res.prediction_preview_path"
-                        :base-dir="activeJob.output_dir"></lazy-image>
-                    </div>
+          <!-- Expandable Results -->
+          <div v-if="activeJob && activeJob.job_id === job.job_id"
+            class="mt-2 border-t border-primary-100/60 pt-2 pl-2 flex flex-col gap-2 relative">
+            <!-- Result view tab (compact pill) -->
+            <div class="flex gap-1 relative z-10 w-full">
+              <button @click.stop="resultViewTab = 'pasted'"
+                :class="resultViewTab === 'pasted' ? 'bg-primary-500 text-white border-primary-500' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'"
+                class="flex-1 py-0.5 rounded text-[9.5px] font-sans font-medium transition-colors border">{{
+                t('pastedPreview') }}</button>
+              <button @click.stop="resultViewTab = 'prediction'"
+                :class="resultViewTab === 'prediction' ? 'bg-primary-500 text-white border-primary-500' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'"
+                class="flex-1 py-0.5 rounded text-[9.5px] font-sans font-medium transition-colors border">{{
+                t('predictionResult') }}</button>
+            </div>
+            <!-- Icon-only action buttons -->
+            <div class="flex gap-1.5 justify-end">
+              <button @click.stop="stopJob(job)"
+                :disabled="(job.status !== 'running' && job.status !== 'cancelling' && job.status !== 'queued') || stoppingJobId === job.job_id"
+                :title="t('stopJob')"
+                class="p-1.5 rounded border bg-amber-50 hover:bg-amber-100 disabled:opacity-40 text-amber-700 border-amber-200 transition-colors cursor-pointer">
+                <i data-lucide="square" class="w-3 h-3"></i>
+              </button>
+              <button @click.stop="downloadJobResult(job)" :disabled="job.status !== 'completed' || isDownloading"
+                :title="t('downloadZip')"
+                class="p-1.5 rounded border bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 border-slate-200 transition-colors cursor-pointer">
+                <i data-lucide="download" class="w-3 h-3"></i>
+              </button>
+              <button @click.stop="deleteJob(job)"
+                :disabled="job.status === 'running' || job.status === 'cancelling' || deletingJobId === job.job_id"
+                :title="t('deleteRecord')"
+                class="p-1.5 rounded border bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-600 border-rose-200 transition-colors cursor-pointer">
+                <i data-lucide="trash-2" class="w-3 h-3"></i>
+              </button>
+            </div>
+
+            <div v-if="activeJob.results && activeJob.results.length"
+              class="flex flex-col gap-2 max-h-64 overflow-y-auto pr-1">
+              <div v-for="(res, idx) in activeJob.results" :key="idx"
+                class="border border-slate-200/80 rounded p-1.5 bg-white shadow-sm hover:border-primary-200 transition-colors">
+                <div class="truncate text-[9.5px] text-slate-500 mb-1.5 font-mono flex justify-between items-center">
+                  <span class="truncate pr-2 text-slate-700">{{ res.image_name }}</span>
+                  <div class="flex items-center gap-1">
+                    <span v-if="res.num_instances !== undefined"
+                      class="bg-indigo-50 text-primary-600 px-1.5 py-0.5 rounded mr-1">Inst: {{ res.num_instances
+                      }}</span>
                   </div>
                 </div>
-                <div v-else-if="job.status === 'running' || job.status === 'cancelling'"
-                  class="text-[10px] text-center text-slate-400 py-3 font-sans flex items-center justify-center gap-1.5">
-                  <svg class="w-3.5 h-3.5 animate-spin text-slate-400" xmlns="http://www.w3.org/2000/svg" fill="none"
-                    viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
-                    </path>
-                  </svg> {{ job.status === 'cancelling' ? '停止中...' : '处理中...' }}
+                <div :title="getResultImagePath(res) ? buildExternalViewerUrl(getResultImagePath(res)) : ''"
+                  :class="getResultImagePath(res) ? 'cursor-pointer' : ''"
+                  @click.stop="getResultImagePath(res) && openExternalViewer(res)">
+                  <lazy-image v-if="resultViewTab === 'pasted'" :path="res.pasted_preview_path"
+                    :base-dir="activeJob.output_dir"></lazy-image>
+                  <lazy-image v-if="resultViewTab === 'prediction'" :path="res.prediction_preview_path"
+                    :base-dir="activeJob.output_dir"></lazy-image>
                 </div>
-                <div v-else class="text-[10px] text-center text-slate-400 py-3 font-sans">暂无结果</div>
               </div>
             </div>
-          </div>
-
-          <!-- Console log output -->
-          <div
-            class="h-32 bg-[#0d1117] text-slate-300 p-2 overflow-y-auto font-mono text-[10px] border-t border-slate-800 shrink-0"
-            ref="consoleBox">
-            <div v-for="(log, i) in autoLogs" :key="i" class="mb-1 opacity-90 leading-tight">
-              <span class="text-slate-500 mr-2">[{{ log.time }}]</span>
-              <span
-                :class="{'text-emerald-400': log.type==='ok', 'text-rose-400': log.type==='err', 'text-amber-400': log.type==='warn'}">{{
-                log.msg }}</span>
+            <div v-else-if="job.status === 'running' || job.status === 'cancelling'"
+              class="text-[10px] text-center text-slate-400 py-3 font-sans flex items-center justify-center gap-1.5">
+              <svg class="w-3.5 h-3.5 animate-spin text-slate-400" xmlns="http://www.w3.org/2000/svg" fill="none"
+                viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor"
+                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
+                </path>
+              </svg> {{ job.status === 'cancelling' ? t('stopping') : t('processing') }}
             </div>
+            <div v-else class="text-[10px] text-center text-slate-400 py-3 font-sans">{{ t('noResults') }}</div>
           </div>
         </div>
+      </div>
 
-      </aside>
+      <!-- Console log output -->
+      <div
+        class="h-32 bg-[#0d1117] text-slate-300 p-2 overflow-y-auto font-mono text-[10px] border-t border-slate-800 shrink-0"
+        ref="consoleBox">
+        <div v-for="(log, i) in autoLogs" :key="i" class="mb-1 opacity-90 leading-tight">
+          <span class="text-slate-500 mr-2">[{{ log.time }}]</span>
+          <span
+            :class="{'text-emerald-400': log.type==='ok', 'text-rose-400': log.type==='err', 'text-amber-400': log.type==='warn'}">{{
+            log.msg }}</span>
+        </div>
+      </div>
+    </div>
 
-    </main>
+  </aside>
+
+  </main>
   </div>
 
-  <script src="/static/app.js?v=20260304a"></script>
+  <script src="/static/app.js?v=20260304d"></script>
   <script>
     // Initialize icons
     if (window.lucide && typeof window.lucide.createIcons === 'function') {

@@ -48,6 +48,7 @@ from backend.schemas import (
     JobBatchDeleteResponse,
     JobCreateResponse,
     JobStateResponse,
+    ModelStatusResponse,
     OneShotVisualResponse,
     PointsBatchRequest,
     ReferencePreviewRequest,
@@ -1314,6 +1315,12 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/api/model/status", response_model=ModelStatusResponse)
+def model_status(_current_user: str = Depends(get_current_user)) -> ModelStatusResponse:
+    status = SAM3SegmentationAPI.get_shared_model_status(DEFAULT_MODEL_PATH)
+    return ModelStatusResponse(**status)
+
+
 @app.get("/api/auth/me", response_model=AuthInfoResponse)
 def auth_me(current_user: str = Depends(get_current_user)) -> AuthInfoResponse:
     return AuthInfoResponse(username=current_user)
@@ -1486,7 +1493,7 @@ async def create_template_visual_job(
     request: TemplateVisualBatchRequest,
     current_user: str = Depends(get_current_user),
 ) -> JobCreateResponse:
-    prompt_mode = str(request.template_prompt_mode or "paste").strip().lower()
+    prompt_mode = str(request.template_prompt_mode or "stitch").strip().lower()
     if prompt_mode not in {"paste", "stitch"}:
         raise HTTPException(status_code=400, detail="template_prompt_mode must be one of: paste, stitch")
     request.template_prompt_mode = prompt_mode

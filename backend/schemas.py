@@ -41,7 +41,7 @@ class PointsBatchRequest(BaseModel):
 
 
 class TemplateVisualBatchRequest(BaseModel):
-    template_prompt_mode: str = "paste"  # paste | stitch
+    template_prompt_mode: str = "stitch"  # paste | stitch
     image_dir: str
     output_dir: str | None = None
     template_image: str | None = None
@@ -143,6 +143,18 @@ class JobStateResponse(BaseModel):
 
 class AuthInfoResponse(BaseModel):
     username: str
+
+
+class ModelStatusResponse(BaseModel):
+    state: str
+    loaded: bool = False
+    loading: bool = False
+    active_inference: int = 0
+    model_path: str | None = None
+    expected_model_path: str = ""
+    expected_model_exists: bool = False
+    idle_seconds: float | None = None
+    last_error: str | None = None
 
 
 class DatasetUploadResponse(BaseModel):

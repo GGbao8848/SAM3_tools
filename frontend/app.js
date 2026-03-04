@@ -60,8 +60,185 @@ const LazyImage = {
     }
 };
 
+const i18nStrings = {
+    zh: {
+        // Nav
+        usernamePlaceholder: '用户名 (e.g. sk)',
+        login: '登录',
+        loggedOut: '未登录',
+        // Sidebar
+        datasets: '数据集',
+        refresh: '刷新',
+        uploadZip: '上传 ZIP 或拖拽到此处',
+        noDatasets: '未找到数据集',
+        noImages: '无可用图像',
+        loading: '加载中...',
+        referenceList: '参考图列表',
+        uploadRefImage: '上传目标参考图',
+        patchAssets: 'Patch Assets',
+        selected: '已选',
+        uploadPatch: '上传裁剪/Patch 图像',
+        // Advanced Settings
+        advSettings: '高级设置',
+        confidence: '置信度',
+        label: '标签',
+        templatePromptMode: '模板提示模式',
+        modePaste: '贴图模式',
+        modeStitch: '拼图模式（默认，上下拼接）',
+        pasteFilterIou: '过滤 IoU',
+        patchPrefix: 'Patch 前缀',
+        refPreviewEnabled: '画框后自动预览',
+        autoSimilar: '自动分割相似示例',
+        slidingWindow: '滑窗标注',
+        saveVisualization: '保存贴图中间结果',
+        saveResultVis: '保存预测结果图像',
+        excludePaste: '过滤贴图本体',
+        recursive: '递归子目录',
+        slidingWindowMode: '滑窗模式',
+        modeStrip: '横向长条图',
+        modeLarge: '大图（自定义窗口）',
+        mergeIou: '合并去重 IoU',
+        overlapRatio: '横向重叠比例',
+        windowW: '窗口宽',
+        windowH: '窗口高',
+        overlapX: '横向重叠',
+        overlapY: '纵向重叠',
+        // Canvas
+        uploadSourceHint: '上传图像以绘制目标框',
+        selectRefHint: '从左侧面板选择参考图以绘制边界框',
+        previewing: '预览中',
+        updatePreview: '更新预览',
+        saveToPatch: '保存到 Patch Assets',
+        reset: '重置',
+        // Bottom bar
+        uploadSource: '上传源图像',
+        datasetsTarget: '个数据集已选',
+        targetRequired: '请选择数据集',
+        run: '运行',
+        // Text mode
+        textPromptLabel: '文本提示词（逗号分隔）',
+        textPromptPlaceholder: 'person, helmet, car',
+        // Right sidebar
+        systemMonitor: '系统监控',
+        modelStatus: '模型状态',
+        modelNotLoaded: '模型未加载',
+        modelLoading: '模型加载中',
+        modelLoaded: '模型已加载',
+        stop: '停止',
+        stopping: '停止中...',
+        waitingStream: '等待流...',
+        noActiveProcess: '无活动进程',
+        jobHistory: '任务历史',
+        selectAll: '全选',
+        deselectAll: '取消全选',
+        batchDelete: '批量删除',
+        empty: '暂无记录',
+        stopJob: '停止任务',
+        downloadZip: '下载 ZIP',
+        deleteRecord: '删除记录',
+        pastedPreview: '中间贴图',
+        predictionResult: '预测结果',
+        processing: '处理中...',
+        noResults: '暂无结果',
+    },
+    en: {
+        // Nav
+        usernamePlaceholder: 'Username (e.g. sk)',
+        login: 'Login',
+        loggedOut: 'Logged Out',
+        // Sidebar
+        datasets: 'Datasets',
+        refresh: 'Refresh',
+        uploadZip: 'Upload ZIP or drag here',
+        noDatasets: 'No datasets found',
+        noImages: 'No images available',
+        loading: 'Loading...',
+        referenceList: 'Reference List',
+        uploadRefImage: 'Upload Target Image',
+        patchAssets: 'Patch Assets',
+        selected: 'Selected',
+        uploadPatch: 'Upload Crop/Patch Image',
+        // Advanced Settings
+        advSettings: 'Adv. Settings',
+        confidence: 'Confidence',
+        label: 'Label',
+        templatePromptMode: 'Template Prompt Mode',
+        modePaste: 'Paste Mode',
+        modeStitch: 'Stitch Mode (default, stack images)',
+        pasteFilterIou: 'Paste Filter IoU',
+        patchPrefix: 'Patch Prefix',
+        refPreviewEnabled: 'Auto preview on draw',
+        autoSimilar: 'Auto segment similar',
+        slidingWindow: 'Sliding Window',
+        saveVisualization: 'Save paste preview',
+        saveResultVis: 'Save prediction image',
+        excludePaste: 'Exclude paste instance',
+        recursive: 'Recursive Subdirs',
+        slidingWindowMode: 'Sliding Window Mode',
+        modeStrip: 'Strip (width=height)',
+        modeLarge: 'Large (custom window)',
+        mergeIou: 'Merge IoU',
+        overlapRatio: 'Overlap Ratio',
+        windowW: 'Window W',
+        windowH: 'Window H',
+        overlapX: 'Overlap X',
+        overlapY: 'Overlap Y',
+        // Canvas
+        uploadSourceHint: 'Upload an image below to draw target boxes',
+        selectRefHint: 'Select a Reference Asset from the left panel to draw bounding boxes.',
+        previewing: 'Previewing',
+        updatePreview: 'Update Preview',
+        saveToPatch: 'Save to Patch Assets',
+        reset: 'Reset',
+        // Bottom bar
+        uploadSource: 'Upload Source Image',
+        datasetsTarget: 'Dataset(s) Target',
+        targetRequired: 'Target Required',
+        run: 'Run',
+        // Text mode
+        textPromptLabel: 'Text Prompts (Comma Separated)',
+        textPromptPlaceholder: 'person, helmet, car',
+        // Right sidebar
+        systemMonitor: 'System Monitor',
+        modelStatus: 'Model Status',
+        modelNotLoaded: 'Model Not Loaded',
+        modelLoading: 'Model Loading',
+        modelLoaded: 'Model Loaded',
+        stop: 'Stop',
+        stopping: 'Stopping...',
+        waitingStream: 'Waiting for stream...',
+        noActiveProcess: 'No active processes',
+        jobHistory: 'Job History',
+        selectAll: 'Select All',
+        deselectAll: 'Deselect All',
+        batchDelete: 'Batch Delete',
+        empty: 'Empty',
+        stopJob: 'Stop Job',
+        downloadZip: 'Download ZIP',
+        deleteRecord: 'Delete Record',
+        pastedPreview: 'Pasted Preview',
+        predictionResult: 'Prediction',
+        processing: 'Processing...',
+        noResults: 'No results yet',
+    }
+};
+
 const app = createApp({
     setup() {
+        // i18n
+        const locale = ref(localStorage.getItem('sam3_locale') || 'zh');
+        const t = (key) => (i18nStrings[locale.value] || i18nStrings.zh)[key] || key;
+        const toggleLocale = () => {
+            locale.value = locale.value === 'zh' ? 'en' : 'zh';
+            localStorage.setItem('sam3_locale', locale.value);
+            document.documentElement.lang = locale.value;
+        };
+        // Set initial lang attribute
+        document.documentElement.lang = locale.value;
+
+        // Advanced Settings panel open state
+        const advSettingsOpen = ref(false);
+
         // Auth & Basic State
         const authUsername = ref(localStorage.getItem('sam3_auth_user') || '');
         const loggedInUser = ref('');
@@ -75,10 +252,15 @@ const app = createApp({
         const activeTab = ref('template');
 
         // Config values
+        // Left Sidebar accordion state
+        const isDatasetsOpen = ref(true);
+        const isReferenceOpen = ref(true);
+        const isPatchOpen = ref(true);
+
         const config = ref({
             conf: 0.4,
             prompt_label: 'object',
-            template_prompt_mode: 'paste', // paste | stitch
+            template_prompt_mode: 'stitch', // paste | stitch
             paste_x: 8,
             paste_y: 8,
             paste_filter_iou: 0.60,
@@ -118,6 +300,17 @@ const app = createApp({
         const isBatchDeleting = ref(false);
         const selectedJobIds = ref([]);
         const stoppingJobId = ref('');
+        const modelStatus = ref({
+            state: 'not_loaded',
+            loaded: false,
+            loading: false,
+            active_inference: 0,
+            model_path: null,
+            expected_model_path: '',
+            expected_model_exists: false,
+            idle_seconds: null,
+            last_error: null
+        });
         let pollTimer = null;
         let ws = null;
 
@@ -177,6 +370,39 @@ const app = createApp({
             if (!selectableJobIds.value.length) return false;
             return selectableJobIds.value.every(id => selectedJobIds.value.includes(id));
         });
+        const modelStatusText = computed(() => {
+            const state = String(modelStatus.value?.state || '').toLowerCase();
+            if (state === 'loaded') return t('modelLoaded');
+            if (state === 'loading') return t('modelLoading');
+            return t('modelNotLoaded');
+        });
+        const modelStatusPillClass = computed(() => {
+            const state = String(modelStatus.value?.state || '').toLowerCase();
+            if (state === 'loaded') return 'text-emerald-300 border-emerald-300/40 bg-emerald-500/15';
+            if (state === 'loading') return 'text-amber-300 border-amber-300/40 bg-amber-500/15';
+            return 'text-rose-300 border-rose-300/40 bg-rose-500/15';
+        });
+        const modelStatusDotClass = computed(() => {
+            const state = String(modelStatus.value?.state || '').toLowerCase();
+            if (state === 'loaded') return 'bg-emerald-400';
+            if (state === 'loading') return 'bg-amber-400 animate-pulse';
+            return 'bg-rose-400';
+        });
+        const modelStatusTitle = computed(() => {
+            const lines = [];
+            if (modelStatus.value.model_path) {
+                lines.push(`model: ${modelStatus.value.model_path}`);
+            } else if (modelStatus.value.expected_model_path) {
+                lines.push(`model: ${modelStatus.value.expected_model_path}`);
+            }
+            if (Number(modelStatus.value.active_inference || 0) > 0) {
+                lines.push(`active_inference: ${modelStatus.value.active_inference}`);
+            }
+            if (modelStatus.value.last_error) {
+                lines.push(`error: ${modelStatus.value.last_error}`);
+            }
+            return lines.join('\n');
+        });
 
         // Helpers
         const formatTimeShort = (isoString) => {
@@ -210,6 +436,48 @@ const app = createApp({
             return res.json();
         };
 
+        const resetModelStatus = () => {
+            modelStatus.value = {
+                state: 'not_loaded',
+                loaded: false,
+                loading: false,
+                active_inference: 0,
+                model_path: null,
+                expected_model_path: '',
+                expected_model_exists: false,
+                idle_seconds: null,
+                last_error: null
+            };
+        };
+
+        const refreshModelStatus = async (silent = true) => {
+            if (!loggedInUser.value) {
+                resetModelStatus();
+                return;
+            }
+            try {
+                const res = await fetchJson('/api/model/status');
+                if (res && typeof res === 'object') {
+                    modelStatus.value = {
+                        ...modelStatus.value,
+                        ...res,
+                        state: String(res.state || 'not_loaded').toLowerCase(),
+                    };
+                } else {
+                    resetModelStatus();
+                }
+            } catch (err) {
+                modelStatus.value = {
+                    ...modelStatus.value,
+                    state: 'not_loaded',
+                    loaded: false,
+                    loading: false,
+                    last_error: err.message || 'unknown error'
+                };
+                if (!silent) appendLog(`Model status refresh failed: ${err.message}`, 'warn');
+            }
+        };
+
         // Auth actions
         const saveAuth = async () => {
             const u = authUsername.value.trim();
@@ -218,6 +486,7 @@ const app = createApp({
                 localStorage.removeItem('sam3_auth_user');
                 loggedInUser.value = '';
                 jobs.value = [];
+                resetModelStatus();
                 appendLog('Logged out');
                 return;
             }
@@ -230,8 +499,10 @@ const app = createApp({
                 appendLog(`Logged in as ${loggedInUser.value}`, 'ok');
                 refreshStorage();
                 refreshJobsList();
+                refreshModelStatus(true);
             } catch (err) {
                 loggedInUser.value = '';
+                resetModelStatus();
                 appendLog(err.message, 'err');
             }
         };
@@ -691,6 +962,7 @@ const app = createApp({
             else refreshJobsList(); // to show empty state
 
             setInterval(refreshJobsList, 5000);
+            setInterval(() => refreshModelStatus(true), 3000);
             setInterval(() => {
                 if (typeof lucide !== 'undefined') lucide.createIcons();
             }, 1000);
@@ -1050,6 +1322,9 @@ const app = createApp({
         });
 
         return {
+            locale, t, toggleLocale,
+            advSettingsOpen,
+            isDatasetsOpen, isReferenceOpen, isPatchOpen,
             authUsername, loggedInUser, saveAuth,
             tabs, activeTab, activeTabLabel,
             datasets, selectedDatasets, expandedDatasets, handleDatasetUpload, toggleDatasetSelection, toggleDatasetExpand, deleteDataset, refreshStorage,
@@ -1058,6 +1333,7 @@ const app = createApp({
             config,
             jobs, activeJob, resultViewTab, toggleJob, downloadResult, downloadJobResult, deleteJob, stopJob, isDownloading, deletingJobId, stoppingJobId,
             selectedJobIds, selectedJobCount, isBatchDeleting, allSelectableSelected, isJobSelected, toggleJobSelection, toggleSelectAllJobs, batchDeleteSelectedJobs,
+            modelStatus, modelStatusText, modelStatusPillClass, modelStatusDotClass, modelStatusTitle,
             buildExternalViewerUrl, getResultImagePath, openExternalViewer,
             autoLogs, formatTimeShort,
             mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,

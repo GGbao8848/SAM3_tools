@@ -241,9 +241,9 @@ def process_template_visual_batch(
         half=request.half,
         save_visualization=False,
     )
-    prompt_mode = str(request.template_prompt_mode or "paste").strip().lower()
+    prompt_mode = str(request.template_prompt_mode or "stitch").strip().lower()
     if prompt_mode not in {"paste", "stitch"}:
-        prompt_mode = "paste"
+        prompt_mode = "stitch"
 
     template_rgba_list: list[np.ndarray] = []
     stitch_reference_rgb: np.ndarray | None = None
