@@ -191,6 +191,7 @@ job_semaphore = asyncio.Semaphore(1)
 job_queue: asyncio.Queue[tuple[str, str, Any]] = asyncio.Queue()
 job_worker_task: asyncio.Task | None = None
 model_idle_task: asyncio.Task | None = None
+model_preload_task: asyncio.Task | None = None
 job_history_lock = Lock()
 
 
@@ -242,27 +243,43 @@ async def _model_idle_reaper_loop() -> None:
             logger.warning("SAM3 idle reaper failed: %s", exc)
 
 
+async def _model_preload_loop() -> None:
+    try:
+        await asyncio.to_thread(SAM3SegmentationAPI.preload_shared_model, DEFAULT_MODEL_PATH)
+        logger.info("SAM3 model preloaded in background: %s", DEFAULT_MODEL_PATH)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("SAM3 model preload failed: %s", exc)
+
+
 @app.on_event("startup")
 async def _startup_job_worker() -> None:
-    global job_worker_task, model_idle_task
+    global job_worker_task, model_idle_task, model_preload_task
     if job_worker_task is None or job_worker_task.done():
         job_worker_task = asyncio.create_task(_job_worker_loop(), name="sam3-job-worker")
     if model_idle_task is None or model_idle_task.done():
         model_idle_task = asyncio.create_task(_model_idle_reaper_loop(), name="sam3-model-idle-reaper")
 
     if DEFAULT_MODEL_PATH.exists():
-        try:
-            await asyncio.to_thread(SAM3SegmentationAPI.preload_shared_model, DEFAULT_MODEL_PATH)
-            logger.info("SAM3 model preloaded at startup: %s", DEFAULT_MODEL_PATH)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("SAM3 model preload failed: %s", exc)
+        if model_preload_task is None or model_preload_task.done():
+            model_preload_task = asyncio.create_task(_model_preload_loop(), name="sam3-model-preload")
+            logger.info("SAM3 model preload scheduled in background: %s", DEFAULT_MODEL_PATH)
     else:
         logger.warning("SAM3 model path does not exist at startup: %s", DEFAULT_MODEL_PATH)
 
 
 @app.on_event("shutdown")
 async def _shutdown_job_worker() -> None:
-    global job_worker_task, model_idle_task
+    global job_worker_task, model_idle_task, model_preload_task
+    if model_preload_task is not None:
+        model_preload_task.cancel()
+        try:
+            await model_preload_task
+        except asyncio.CancelledError:
+            pass
+        model_preload_task = None
+
     if model_idle_task is not None:
         model_idle_task.cancel()
         try:
