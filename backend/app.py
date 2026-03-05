@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -48,6 +49,12 @@ from backend.schemas import (
     JobBatchDeleteResponse,
     JobCreateResponse,
     JobStateResponse,
+    ManualAnnotationSaveRequest,
+    ManualAnnotationSaveResponse,
+    ManualImageItem,
+    ManualImageListResponse,
+    ManualVisualSegmentRequest,
+    ManualVisualSegmentResponse,
     ModelStatusResponse,
     OneShotVisualResponse,
     PointsBatchRequest,
@@ -961,6 +968,101 @@ def _save_instances_to_patch_assets(
     return saved_paths
 
 
+def _resolve_manual_output_dir(username: str, raw_output_dir: str | None) -> Path:
+    if raw_output_dir and str(raw_output_dir).strip():
+        return _resolve_user_path(
+            username,
+            str(raw_output_dir).strip(),
+            expect_dir=True,
+            create_dir=True,
+        )
+    return _resolve_user_path(username, "outputs/manual_annotations", expect_dir=True, create_dir=True)
+
+
+def _manual_output_stem(username: str, source_path: Path) -> str:
+    user_root = _user_root(username)
+    resolved = source_path.resolve(strict=False)
+    try:
+        rel = resolved.relative_to(user_root)
+    except ValueError:
+        rel = Path(source_path.name)
+    rel_no_suffix = rel.with_suffix("")
+    rel_token = str(rel_no_suffix).replace("\\", "/").strip("/")
+    slug = _safe_slug(rel_token.replace("/", "_"))[:40]
+    digest = hashlib.md5(str(rel).encode("utf-8")).hexdigest()[:8]
+    return f"{slug}_{digest}"
+
+
+def _sanitize_manual_annotations(
+    annotations: list[dict[str, Any]] | None,
+    image_width: int,
+    image_height: int,
+    default_label: str,
+) -> list[dict[str, Any]]:
+    max_x = float(max(0, image_width - 1))
+    max_y = float(max(0, image_height - 1))
+    cleaned: list[dict[str, Any]] = []
+    for idx, raw in enumerate(annotations or []):
+        if not isinstance(raw, dict):
+            continue
+        bbox_raw = raw.get("bbox_xyxy")
+        if not isinstance(bbox_raw, (list, tuple)) or len(bbox_raw) < 4:
+            continue
+        try:
+            bbox = _clip_bbox_to_image([float(bbox_raw[0]), float(bbox_raw[1]), float(bbox_raw[2]), float(bbox_raw[3])], image_width, image_height)
+        except Exception:
+            continue
+        if (bbox[2] - bbox[0]) < 1.0 or (bbox[3] - bbox[1]) < 1.0:
+            continue
+
+        seg_clean: list[list[float]] = []
+        seg_raw = raw.get("segmentation")
+        if isinstance(seg_raw, list):
+            for pt in seg_raw:
+                if not isinstance(pt, (list, tuple)) or len(pt) < 2:
+                    continue
+                try:
+                    x = float(pt[0])
+                    y = float(pt[1])
+                except Exception:
+                    continue
+                seg_clean.append([float(np.clip(x, 0.0, max_x)), float(np.clip(y, 0.0, max_y))])
+
+        score_val = raw.get("score")
+        try:
+            score = float(score_val) if score_val is not None else None
+        except Exception:
+            score = None
+        label = str(raw.get("label") or default_label or "object").strip() or "object"
+        cleaned.append(
+            {
+                "id": idx,
+                "label": label,
+                "score": score,
+                "bbox_xyxy": bbox,
+                "segmentation": seg_clean,
+            }
+        )
+    return cleaned
+
+
+def _write_manual_annotation_files(
+    username: str,
+    source_path: Path,
+    output_dir: Path,
+    image_width: int,
+    image_height: int,
+    annotations: list[dict[str, Any]],
+    meta: dict[str, Any] | None = None,
+) -> tuple[Path, Path]:
+    output_stem = _manual_output_stem(username, source_path)
+    xml_path = output_dir / f"{output_stem}.xml"
+    json_path = output_dir / f"{output_stem}.json"
+    SAM3SegmentationAPI._write_bbox_xml(xml_path, source_path, image_width, image_height, annotations)
+    SAM3SegmentationAPI._write_segmentation_json(json_path, source_path, image_width, image_height, annotations, meta=meta)
+    return xml_path, json_path
+
+
 def _job_history_file(username: str) -> Path:
     jobs_root = _resolve_user_path(username, "jobs", expect_dir=True, create_dir=True)
     return jobs_root / "history.json"
@@ -1058,6 +1160,8 @@ def _build_legacy_job_payload(username: str, output_dir: Path) -> dict[str, Any]
         "job_id": f"legacy_{output_dir.name}",
         "job_type": job_type,
         "owner": username,
+        "image_dir": None,
+        "conf": None,
         "status": "completed",
         "message": "Recovered from existing output directory",
         "progress": 100.0,
@@ -1213,6 +1317,13 @@ def _job_payload_to_response(payload: dict[str, Any]) -> JobStateResponse | None
         data["job_id"] = str(data.get("job_id") or "").strip()
         data["job_type"] = str(data.get("job_type") or "unknown").strip() or "unknown"
         data["owner"] = str(data.get("owner") or "").strip()
+        image_dir_value = data.get("image_dir")
+        data["image_dir"] = str(image_dir_value).strip() if image_dir_value is not None and image_dir_value != "" else None
+        conf_value = data.get("conf")
+        try:
+            data["conf"] = float(conf_value) if conf_value is not None and conf_value != "" else None
+        except (TypeError, ValueError):
+            data["conf"] = None
         data["status"] = str(data.get("status") or "queued").strip() or "queued"
         data["message"] = str(data.get("message") or "").strip() or "Job queued"
         data["progress"] = float(data.get("progress") or 0.0)
@@ -1384,6 +1495,28 @@ def list_dataset_images(dataset_id: str, current_user: str = Depends(get_current
         return []
 
 
+@app.get("/api/manual/images", response_model=ManualImageListResponse)
+def list_manual_images(
+    image_dir: str,
+    recursive: bool = True,
+    current_user: str = Depends(get_current_user),
+) -> ManualImageListResponse:
+    resolved_dir = _resolve_input_image_dir(current_user, image_dir)
+    images, _used_recursive = _collect_images_with_fallback(resolved_dir, bool(recursive), None)
+    items = [
+        ManualImageItem(
+            path=_relative_user_path(current_user, p),
+            filename=p.name,
+        )
+        for p in images
+    ]
+    return ManualImageListResponse(
+        image_dir=_relative_user_path(current_user, resolved_dir),
+        total_images=len(items),
+        images=items,
+    )
+
+
 @app.get("/api/storage/assets", response_model=list[StoredAssetResponse])
 def list_storage_assets(
     category: str | None = None,
@@ -1483,7 +1616,13 @@ async def upload_image_file(
 @app.post("/api/jobs/text", response_model=JobCreateResponse)
 async def create_text_job(request: TextBatchRequest, current_user: str = Depends(get_current_user)) -> JobCreateResponse:
     request = _normalize_text_request(current_user, request)
-    job = job_manager.create_job(job_type="text", output_dir=request.output_dir, owner=current_user)
+    job = job_manager.create_job(
+        job_type="text",
+        output_dir=request.output_dir,
+        owner=current_user,
+        image_dir=request.image_dir,
+        conf=float(request.conf),
+    )
     await job_queue.put((job.job_id, "text", request))
     job_manager.update_job(job.job_id, message=f"Job queued (position: {job_queue.qsize()})")
     _persist_job_snapshot(job.job_id)
@@ -1498,7 +1637,13 @@ async def create_points_job(request: PointsBatchRequest, current_user: str = Dep
             detail="Provide one of: global_points, points_file, points_dir",
         )
     request = _normalize_points_request(current_user, request)
-    job = job_manager.create_job(job_type="points", output_dir=request.output_dir, owner=current_user)
+    job = job_manager.create_job(
+        job_type="points",
+        output_dir=request.output_dir,
+        owner=current_user,
+        image_dir=request.image_dir,
+        conf=float(request.conf),
+    )
     await job_queue.put((job.job_id, "points", request))
     job_manager.update_job(job.job_id, message=f"Job queued (position: {job_queue.qsize()})")
     _persist_job_snapshot(job.job_id)
@@ -1546,7 +1691,13 @@ async def create_template_visual_job(
         raise HTTPException(status_code=400, detail="paste_filter_iou must be in [0, 1]")
 
     request = _normalize_template_request(current_user, request)
-    job = job_manager.create_job(job_type="template_visual", output_dir=request.output_dir, owner=current_user)
+    job = job_manager.create_job(
+        job_type="template_visual",
+        output_dir=request.output_dir,
+        owner=current_user,
+        image_dir=request.image_dir,
+        conf=float(request.conf),
+    )
     await job_queue.put((job.job_id, "template_visual", request))
     job_manager.update_job(job.job_id, message=f"Job queued (position: {job_queue.qsize()})")
     _persist_job_snapshot(job.job_id)
@@ -1730,6 +1881,125 @@ async def oneshot_visual_prompt(
         annotations=annotations,
         image_width=int(image_info.get("width") or 0),
         image_height=int(image_info.get("height") or 0),
+    )
+
+
+@app.post("/api/manual/visual-segment", response_model=ManualVisualSegmentResponse)
+async def manual_visual_segment(
+    request: ManualVisualSegmentRequest,
+    current_user: str = Depends(get_current_user),
+) -> ManualVisualSegmentResponse:
+    model_path = DEFAULT_MODEL_PATH
+    if not model_path.exists():
+        raise HTTPException(status_code=500, detail=f"Model not found: {model_path}. Put model at models/sam3.pt")
+
+    source_path = _resolve_user_path(current_user, request.image_path, must_exist=True, expect_dir=False)
+    if source_path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"Unsupported image extension: {source_path.suffix.lower()}")
+
+    image_bgr = await asyncio.to_thread(cv2.imread, str(source_path))
+    if image_bgr is None:
+        raise HTTPException(status_code=400, detail=f"Failed to read image: {source_path}")
+    ih, iw = image_bgr.shape[:2]
+    if iw <= 1 or ih <= 1:
+        raise HTTPException(status_code=400, detail="Invalid source image size")
+
+    if len(request.example_bbox or []) != 4:
+        raise HTTPException(status_code=400, detail="example_bbox must contain 4 numbers: [x1, y1, x2, y2]")
+    prompt_bbox = _clip_bbox_to_image([float(v) for v in request.example_bbox], iw, ih)
+    if (prompt_bbox[2] - prompt_bbox[0]) < 2.0 or (prompt_bbox[3] - prompt_bbox[1]) < 2.0:
+        raise HTTPException(status_code=400, detail="Bounding box is too small")
+
+    target_output_dir = _resolve_manual_output_dir(current_user, request.output_dir)
+    default_label = str(request.prompt_label or "object").strip() or "object"
+
+    api = SAM3SegmentationAPI(
+        model_path=model_path,
+        output_dir=target_output_dir,
+        conf=float(request.conf),
+        half=bool(request.half),
+        save_visualization=bool(request.save_visualization),
+    )
+    try:
+        results = await asyncio.to_thread(api.predict_by_visual_example, source=source_path, bbox=prompt_bbox)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    raw_instances = _extract_instances_from_result(results[0] if results else None)
+    seeded_instances = [{**inst, "label": default_label} for inst in raw_instances]
+    annotations = _sanitize_manual_annotations(seeded_instances, iw, ih, default_label=default_label)
+
+    xml_path, json_path = _write_manual_annotation_files(
+        current_user,
+        source_path=source_path,
+        output_dir=target_output_dir,
+        image_width=iw,
+        image_height=ih,
+        annotations=annotations,
+        meta={
+            "prompt_type": "manual_visual_bbox",
+            "example_bbox_xyxy": prompt_bbox,
+            "conf": float(request.conf),
+        },
+    )
+
+    return ManualVisualSegmentResponse(
+        image_path=_relative_user_path(current_user, source_path),
+        image_name=source_path.name,
+        output_dir=_relative_user_path(current_user, target_output_dir),
+        example_bbox_xyxy=prompt_bbox,
+        num_instances=len(annotations),
+        xml_path=_relative_user_path(current_user, xml_path),
+        json_path=_relative_user_path(current_user, json_path),
+        annotations=annotations,
+        image_width=int(iw),
+        image_height=int(ih),
+    )
+
+
+@app.post("/api/manual/save-annotations", response_model=ManualAnnotationSaveResponse)
+async def manual_save_annotations(
+    request: ManualAnnotationSaveRequest,
+    current_user: str = Depends(get_current_user),
+) -> ManualAnnotationSaveResponse:
+    source_path = _resolve_user_path(current_user, request.image_path, must_exist=True, expect_dir=False)
+    if source_path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"Unsupported image extension: {source_path.suffix.lower()}")
+
+    image_bgr = await asyncio.to_thread(cv2.imread, str(source_path))
+    if image_bgr is None:
+        raise HTTPException(status_code=400, detail=f"Failed to read image: {source_path}")
+    ih, iw = image_bgr.shape[:2]
+    if iw <= 1 or ih <= 1:
+        raise HTTPException(status_code=400, detail="Invalid source image size")
+
+    target_output_dir = _resolve_manual_output_dir(current_user, request.output_dir)
+    default_label = str(request.prompt_label or "object").strip() or "object"
+    annotations = _sanitize_manual_annotations(request.annotations, iw, ih, default_label=default_label)
+
+    xml_path, json_path = _write_manual_annotation_files(
+        current_user,
+        source_path=source_path,
+        output_dir=target_output_dir,
+        image_width=iw,
+        image_height=ih,
+        annotations=annotations,
+        meta={
+            "prompt_type": "manual_visual_bbox",
+            "edited": True,
+        },
+    )
+
+    return ManualAnnotationSaveResponse(
+        image_path=_relative_user_path(current_user, source_path),
+        image_name=source_path.name,
+        output_dir=_relative_user_path(current_user, target_output_dir),
+        num_instances=len(annotations),
+        xml_path=_relative_user_path(current_user, xml_path),
+        json_path=_relative_user_path(current_user, json_path),
+        annotations=annotations,
+        image_width=int(iw),
+        image_height=int(ih),
     )
 
 

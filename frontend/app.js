@@ -115,6 +115,17 @@ const i18nStrings = {
         datasetsTarget: '个数据集已选',
         targetRequired: '请选择数据集',
         run: '运行',
+        runCurrent: '分割当前图像',
+        manualMode: '手动标注',
+        manualLoadingImages: '加载图像列表中...',
+        manualNoImages: '当前数据集中无图像',
+        manualDrawHint: '在当前图上框选目标后将自动分割并保存',
+        manualPrev: '上一张',
+        manualNext: '下一张',
+        manualResultList: '分割结果',
+        manualAutoSegmenting: '自动分割中...',
+        manualDelete: '删除',
+        manualDatasetHint: '手动标注仅使用首个已选数据集',
         // Text mode
         textPromptLabel: '文本提示词（逗号分隔）',
         textPromptPlaceholder: 'person, helmet, car',
@@ -195,6 +206,17 @@ const i18nStrings = {
         datasetsTarget: 'Dataset(s) Target',
         targetRequired: 'Target Required',
         run: 'Run',
+        runCurrent: 'Segment Current',
+        manualMode: 'Manual Annotate',
+        manualLoadingImages: 'Loading image list...',
+        manualNoImages: 'No images in current dataset',
+        manualDrawHint: 'Draw a box on current image to auto segment and save',
+        manualPrev: 'Prev',
+        manualNext: 'Next',
+        manualResultList: 'Results',
+        manualAutoSegmenting: 'Auto segmenting...',
+        manualDelete: 'Delete',
+        manualDatasetHint: 'Manual mode uses the first selected dataset only',
         // Text mode
         textPromptLabel: 'Text Prompts (Comma Separated)',
         textPromptPlaceholder: 'person, helmet, car',
@@ -245,6 +267,7 @@ const app = createApp({
         const autoLogs = ref([]);
         const tabs = [
             { id: 'template', label: 'Template Patch' },
+            { id: 'manual', label: 'Manual Annotate' },
             { id: 'visual', label: 'Single Prompt' },
             { id: 'text', label: 'Text Prompt' },
             { id: 'points', label: 'Points Matrix' }
@@ -286,6 +309,7 @@ const app = createApp({
         const datasets = ref([]);
         const selectedDatasets = ref([]);
         const expandedDatasets = ref({});
+        const datasetExpandRequestSeq = ref({});
         const referenceAssets = ref([]);
         const selectedReference = ref('');
         const templateAssets = ref([]);
@@ -294,11 +318,12 @@ const app = createApp({
         // Jobs
         const jobs = ref([]);
         const activeJob = ref(null);
-        const resultViewTab = ref('pasted');
+        const resultViewTab = ref('prediction');
         const isDownloading = ref(false);
         const deletingJobId = ref('');
         const isBatchDeleting = ref(false);
         const selectedJobIds = ref([]);
+        const showJobSelection = ref(false);
         const stoppingJobId = ref('');
         const modelStatus = ref({
             state: 'not_loaded',
@@ -325,6 +350,18 @@ const app = createApp({
         const canvasPasteArmed = ref(false);
         const isCanvasDragActive = ref(false);
         const handledPasteEvents = new WeakSet();
+        const manualImages = ref([]);
+        const manualImageIndex = ref(-1);
+        const manualImageLoading = ref(false);
+        const manualSegBusy = ref(false);
+        const manualSaveBusy = ref(false);
+        const manualAnnotations = ref([]);
+        const manualDatasetDir = ref('');
+        const manualActiveImagePath = ref('');
+        const manualActiveImageName = ref('');
+        const manualOutputDir = ref('');
+        const manualAnnotationCache = ref({});
+        const manualImageLoadSeq = ref(0);
 
         // Internal state for canvas drawing
         let imageObj = null;
@@ -355,6 +392,7 @@ const app = createApp({
         }));
         const canvasZoomPercent = computed(() => `${Math.round(canvasZoom.value * 100)}%`);
         const canSubmit = computed(() => {
+            if (activeTab.value === 'manual') return false;
             if (activeTab.value === 'visual') return canvasImageLoaded.value && activeBox.value;
             if (!selectedDatasets.value.length) return false;
             if (activeTab.value === 'template') {
@@ -366,7 +404,14 @@ const app = createApp({
             if (activeTab.value === 'text') return config.value.prompt.trim().length > 0;
             return true; // For points
         });
+        const manualTotalImages = computed(() => manualImages.value.length);
+        const manualHasPrev = computed(() => manualImageIndex.value > 0);
+        const manualHasNext = computed(() => (
+            manualImageIndex.value >= 0 &&
+            manualImageIndex.value < manualImages.value.length - 1
+        ));
         const selectedJobCount = computed(() => selectedJobIds.value.length);
+        const showJobCheckboxes = computed(() => showJobSelection.value || selectedJobCount.value > 0);
         const selectableJobIds = computed(() => jobs.value
             .filter(j => j && j.job_id && j.status !== 'running' && j.status !== 'cancelling')
             .map(j => j.job_id));
@@ -413,6 +458,100 @@ const app = createApp({
             if (!isoString) return '-';
             const d = new Date(isoString);
             return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        };
+
+        const formatTimeCompact = (isoString) => {
+            if (!isoString) return '-';
+            const d = new Date(isoString);
+            const now = new Date();
+            const sameDay = (
+                d.getFullYear() === now.getFullYear() &&
+                d.getMonth() === now.getMonth() &&
+                d.getDate() === now.getDate()
+            );
+            const hhmm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            if (sameDay) return hhmm;
+            const mm = String(d.getMonth() + 1).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            return `${mm}-${dd} ${hhmm}`;
+        };
+
+        const inferProjectNameFromImageDir = (imageDir) => {
+            const normalized = String(imageDir || '').replace(/\\/g, '/').replace(/\/+$/, '');
+            if (!normalized) return '';
+            const datasetMatch = normalized.match(/\/datasets\/([^/]+)/);
+            if (datasetMatch && datasetMatch[1]) return datasetMatch[1];
+            const parts = normalized.split('/').filter(Boolean);
+            if (!parts.length) return '';
+            const last = parts[parts.length - 1];
+            if (last.toLowerCase() === 'files' && parts.length >= 2) {
+                return parts[parts.length - 2];
+            }
+            return last;
+        };
+
+        const formatJobTitle = (job) => {
+            const shortId = String(job?.job_id || '').slice(0, 8) || '-';
+            const projectName = inferProjectNameFromImageDir(job?.image_dir);
+            const confNum = Number(job?.conf);
+            const confText = Number.isFinite(confNum) ? `conf=${confNum.toFixed(2)}` : '';
+            if (projectName && confText) return `${confText} ${projectName}`;
+            if (projectName) return projectName;
+            if (confText) return `${confText} Job ${shortId}`;
+            return shortId;
+        };
+
+        const formatJobTypeCompact = (jobType) => {
+            const key = String(jobType || '').trim().toLowerCase();
+            const mapZh = {
+                template_visual: '模板',
+                text: '文本',
+                points: '点位',
+                visual_oneshot: '单图',
+                unknown: '任务'
+            };
+            const mapEn = {
+                template_visual: 'Template',
+                text: 'Text',
+                points: 'Points',
+                visual_oneshot: 'OneShot',
+                unknown: 'Task'
+            };
+            const table = locale.value === 'zh' ? mapZh : mapEn;
+            return table[key] || (locale.value === 'zh' ? '任务' : 'Task');
+        };
+
+        const formatJobStatusCompact = (status) => {
+            const key = String(status || '').trim().toLowerCase();
+            const mapZh = {
+                completed: '完成',
+                running: '运行',
+                queued: '排队',
+                cancelling: '停止中',
+                cancelled: '已停',
+                failed: '失败'
+            };
+            const mapEn = {
+                completed: 'Done',
+                running: 'Run',
+                queued: 'Queue',
+                cancelling: 'Stop',
+                cancelled: 'Cncl',
+                failed: 'Fail'
+            };
+            const table = locale.value === 'zh' ? mapZh : mapEn;
+            return table[key] || (locale.value === 'zh' ? '未知' : 'N/A');
+        };
+
+        const getJobStatusBadgeClass = (status) => {
+            const key = String(status || '').trim().toLowerCase();
+            if (key === 'completed') return 'text-emerald-700 border-emerald-300 bg-emerald-100';
+            if (key === 'running') return 'text-amber-700 border-amber-300 bg-amber-100';
+            if (key === 'queued') return 'text-sky-700 border-sky-300 bg-sky-100';
+            if (key === 'cancelling') return 'text-orange-700 border-orange-300 bg-orange-100';
+            if (key === 'cancelled') return 'text-slate-600 border-slate-300 bg-slate-100';
+            if (key === 'failed') return 'text-rose-700 border-rose-300 bg-rose-100';
+            return 'text-slate-600 border-slate-300 bg-slate-100';
         };
 
         const appendLog = (msg, type = 'info') => {
@@ -549,13 +688,18 @@ const app = createApp({
         const toggleDatasetExpand = async (id) => {
             if (expandedDatasets.value[id]) {
                 delete expandedDatasets.value[id];
+                datasetExpandRequestSeq.value[id] = (datasetExpandRequestSeq.value[id] || 0) + 1;
                 return;
             }
+            const requestSeq = (datasetExpandRequestSeq.value[id] || 0) + 1;
+            datasetExpandRequestSeq.value[id] = requestSeq;
             expandedDatasets.value[id] = { loading: true, images: [] };
             try {
                 const fetched = await fetchJson(`/api/storage/datasets/${encodeURIComponent(id)}/images`);
-                expandedDatasets.value[id] = { loading: false, images: fetched || [] };
+                if (datasetExpandRequestSeq.value[id] !== requestSeq || !expandedDatasets.value[id]) return;
+                expandedDatasets.value[id] = { loading: false, images: Array.isArray(fetched) ? fetched : [] };
             } catch (err) {
+                if (datasetExpandRequestSeq.value[id] !== requestSeq || !expandedDatasets.value[id]) return;
                 expandedDatasets.value[id] = { loading: false, images: [], error: err.message };
             }
         };
@@ -760,6 +904,271 @@ const app = createApp({
                 appendLog(`Asset deleted`, 'ok');
             } catch (err) {
                 appendLog(err.message, 'err');
+            }
+        };
+
+        const normalizeManualAnnotationList = (items, fallbackLabel = '') => {
+            if (!Array.isArray(items)) return [];
+            const labelDefault = String(fallbackLabel || config.value.prompt_label || 'object').trim() || 'object';
+            const normalized = [];
+            for (const raw of items) {
+                if (!raw || typeof raw !== 'object') continue;
+                const bboxRaw = Array.isArray(raw.bbox_xyxy) ? raw.bbox_xyxy : [];
+                if (bboxRaw.length < 4) continue;
+                const bbox = bboxRaw.slice(0, 4).map(v => Number(v || 0));
+                if ((bbox[2] - bbox[0]) < 1 || (bbox[3] - bbox[1]) < 1) continue;
+                const seg = Array.isArray(raw.segmentation)
+                    ? raw.segmentation
+                        .filter(pt => Array.isArray(pt) && pt.length >= 2)
+                        .map(pt => [Number(pt[0] || 0), Number(pt[1] || 0)])
+                    : [];
+                const scoreNum = Number(raw.score);
+                normalized.push({
+                    id: normalized.length,
+                    label: String(raw.label || labelDefault),
+                    score: Number.isFinite(scoreNum) ? scoreNum : null,
+                    bbox_xyxy: bbox,
+                    segmentation: seg
+                });
+            }
+            return normalized;
+        };
+
+        const applyManualAnnotations = (items, imagePath, options = {}) => {
+            const normalized = normalizeManualAnnotationList(items);
+            manualAnnotations.value = normalized;
+            previewInstances.value = normalized.map(inst => ({
+                id: inst.id,
+                bbox_xyxy: Array.isArray(inst.bbox_xyxy) ? [...inst.bbox_xyxy] : [],
+                score: inst.score,
+                segmentation: Array.isArray(inst.segmentation) ? inst.segmentation.map(pt => [pt[0], pt[1]]) : []
+            }));
+            if (options.updateCache !== false && imagePath) {
+                manualAnnotationCache.value = {
+                    ...manualAnnotationCache.value,
+                    [imagePath]: normalized
+                };
+            }
+            redrawCanvas();
+        };
+
+        const clearManualImageState = () => {
+            manualImageIndex.value = -1;
+            manualActiveImagePath.value = '';
+            manualActiveImageName.value = '';
+            manualAnnotations.value = [];
+            previewInstances.value = [];
+            activeBox.value = null;
+            imageObj = null;
+            canvasImageLoaded.value = false;
+            redrawCanvas();
+            resetCanvasViewport();
+        };
+
+        const loadManualImageAtIndex = async (nextIndex) => {
+            if (!manualImages.value.length) {
+                clearManualImageState();
+                return;
+            }
+            const idx = Math.max(0, Math.min(manualImages.value.length - 1, Number(nextIndex)));
+            const item = manualImages.value[idx];
+            if (!item || !item.path) return;
+
+            const seq = manualImageLoadSeq.value + 1;
+            manualImageLoadSeq.value = seq;
+            manualImageLoading.value = true;
+            try {
+                const res = await fetch(`/api/files/image?path=${encodeURIComponent(item.path)}`, { headers: buildAuthHeaders() });
+                if (!res.ok) throw new Error(`Load image failed: HTTP ${res.status}`);
+                const blob = await res.blob();
+                await loadBlobIntoCanvas(blob);
+                if (manualImageLoadSeq.value !== seq) return;
+
+                manualImageIndex.value = idx;
+                manualActiveImagePath.value = item.path;
+                manualActiveImageName.value = item.filename || '';
+                activeBox.value = null;
+                const cached = manualAnnotationCache.value[item.path];
+                applyManualAnnotations(Array.isArray(cached) ? cached : [], item.path, { updateCache: false });
+            } catch (err) {
+                if (manualImageLoadSeq.value === seq) {
+                    appendLog(`Manual image load failed: ${err.message}`, 'err');
+                }
+            } finally {
+                if (manualImageLoadSeq.value === seq) {
+                    manualImageLoading.value = false;
+                }
+            }
+        };
+
+        const loadManualImages = async (options = {}) => {
+            const keepCurrent = options.keepCurrent !== false;
+            const datasetDir = selectedDatasets.value[0] || '';
+            if (!datasetDir) {
+                manualImages.value = [];
+                manualDatasetDir.value = '';
+                manualOutputDir.value = '';
+                manualAnnotationCache.value = {};
+                clearManualImageState();
+                return;
+            }
+            if (selectedDatasets.value.length > 1) {
+                appendLog(t('manualDatasetHint'), 'warn');
+            }
+
+            const datasetChanged = manualDatasetDir.value !== datasetDir;
+            const previousPath = keepCurrent ? manualActiveImagePath.value : '';
+            try {
+                manualImageLoading.value = true;
+                const res = await fetchJson(`/api/manual/images?image_dir=${encodeURIComponent(datasetDir)}&recursive=${config.value.recursive ? 'true' : 'false'}`);
+                const images = Array.isArray(res?.images) ? res.images : [];
+                manualImages.value = images.map(it => ({
+                    path: String(it.path || ''),
+                    filename: String(it.filename || '')
+                })).filter(it => it.path);
+                manualDatasetDir.value = datasetDir;
+                if (datasetChanged) {
+                    manualOutputDir.value = '';
+                    manualAnnotationCache.value = {};
+                }
+
+                if (!manualImages.value.length) {
+                    clearManualImageState();
+                    return;
+                }
+
+                let targetIndex = 0;
+                if (!datasetChanged && previousPath) {
+                    const found = manualImages.value.findIndex(it => it.path === previousPath);
+                    if (found >= 0) targetIndex = found;
+                }
+                await loadManualImageAtIndex(targetIndex);
+            } catch (err) {
+                appendLog(`Manual list load failed: ${err.message}`, 'err');
+            } finally {
+                manualImageLoading.value = false;
+            }
+        };
+
+        const goManualPrevImage = async () => {
+            if (!manualHasPrev.value) return;
+            if (manualImageLoading.value || manualSegBusy.value || manualSaveBusy.value) return;
+            await loadManualImageAtIndex(manualImageIndex.value - 1);
+        };
+
+        const goManualNextImage = async () => {
+            if (!manualHasNext.value) return;
+            if (manualImageLoading.value || manualSegBusy.value || manualSaveBusy.value) return;
+            await loadManualImageAtIndex(manualImageIndex.value + 1);
+        };
+
+        const runManualSegmentation = async () => {
+            if (activeTab.value !== 'manual') return;
+            if (manualSegBusy.value) return;
+            if (!manualActiveImagePath.value) {
+                appendLog('No manual image loaded', 'warn');
+                return;
+            }
+            const bbox = getCurrentExampleBox();
+            if (!bbox) {
+                appendLog('Draw a bounding box first', 'warn');
+                return;
+            }
+            const targetPath = manualActiveImagePath.value;
+            manualSegBusy.value = true;
+            try {
+                const payload = {
+                    image_path: targetPath,
+                    example_bbox: bbox,
+                    conf: Number(config.value.conf || 0.25),
+                    half: true,
+                    save_visualization: !!config.value.save_visualization,
+                    prompt_label: String(config.value.prompt_label || 'object'),
+                    output_dir: manualOutputDir.value || null
+                };
+                const res = await fetchJson('/api/manual/visual-segment', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (manualActiveImagePath.value !== targetPath) return;
+                manualOutputDir.value = String(res.output_dir || manualOutputDir.value || '');
+                applyManualAnnotations(res.annotations || [], targetPath, { updateCache: true });
+                appendLog(`Manual segmented: ${manualAnnotations.value.length} instance(s)`, 'ok');
+            } catch (err) {
+                appendLog(`Manual segmentation failed: ${err.message}`, 'err');
+            } finally {
+                manualSegBusy.value = false;
+            }
+        };
+
+        const saveManualAnnotations = async (annotations, options = {}) => {
+            const silent = !!options.silent;
+            const targetPath = manualActiveImagePath.value;
+            if (!targetPath) return false;
+            try {
+                const payload = {
+                    image_path: targetPath,
+                    annotations: normalizeManualAnnotationList(annotations),
+                    output_dir: manualOutputDir.value || null,
+                    prompt_label: String(config.value.prompt_label || 'object')
+                };
+                const res = await fetchJson('/api/manual/save-annotations', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (manualActiveImagePath.value === targetPath) {
+                    manualOutputDir.value = String(res.output_dir || manualOutputDir.value || '');
+                    applyManualAnnotations(res.annotations || [], targetPath, { updateCache: true });
+                }
+                if (!silent) appendLog(`Manual annotations saved: ${Array.isArray(res.annotations) ? res.annotations.length : 0}`, 'ok');
+                return true;
+            } catch (err) {
+                if (!silent) appendLog(`Manual save failed: ${err.message}`, 'err');
+                return false;
+            }
+        };
+
+        const deleteManualAnnotation = async (idx) => {
+            if (manualSegBusy.value || manualSaveBusy.value) return;
+            if (!manualActiveImagePath.value) return;
+            if (!Number.isInteger(idx) || idx < 0 || idx >= manualAnnotations.value.length) return;
+
+            const backup = normalizeManualAnnotationList(manualAnnotations.value);
+            const next = backup.filter((_, i) => i !== idx);
+            applyManualAnnotations(next, manualActiveImagePath.value, { updateCache: true });
+            manualSaveBusy.value = true;
+            const ok = await saveManualAnnotations(next, { silent: true });
+            if (!ok) {
+                applyManualAnnotations(backup, manualActiveImagePath.value, { updateCache: true });
+            } else {
+                appendLog(`Manual instance deleted: #${idx + 1}`, 'ok');
+            }
+            manualSaveBusy.value = false;
+        };
+
+        const isEditableElement = (el) => {
+            if (!el) return false;
+            if (el.isContentEditable) return true;
+            const tag = String(el.tagName || '').toLowerCase();
+            return tag === 'input' || tag === 'textarea' || tag === 'select';
+        };
+
+        const handleGlobalKeydown = (e) => {
+            if (activeTab.value !== 'manual') return;
+            if (e.defaultPrevented) return;
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
+            if (isEditableElement(e.target)) return;
+            const key = String(e.key || '').toLowerCase();
+            if (key === 'a') {
+                e.preventDefault();
+                goManualPrevImage();
+                return;
+            }
+            if (key === 'd') {
+                e.preventDefault();
+                goManualNextImage();
             }
         };
 
@@ -976,6 +1385,8 @@ const app = createApp({
                 activeBox.value
             ) {
                 requestReferencePreview(false, true);
+            } else if (activeTab.value === 'manual' && activeBox.value) {
+                runManualSegmentation();
             }
         };
 
@@ -1168,6 +1579,7 @@ const app = createApp({
             if (canvasWrapper.value) observer.observe(canvasWrapper.value);
             window.addEventListener('paste', handleGlobalPaste);
             window.addEventListener('pointerdown', handleGlobalPointerDown, true);
+            window.addEventListener('keydown', handleGlobalKeydown);
 
             // Initial checks
             if (authUsername.value) saveAuth();
@@ -1183,6 +1595,7 @@ const app = createApp({
                 observer.disconnect();
                 window.removeEventListener('paste', handleGlobalPaste);
                 window.removeEventListener('pointerdown', handleGlobalPointerDown, true);
+                window.removeEventListener('keydown', handleGlobalKeydown);
                 for (const id of intervalIds) clearInterval(id);
                 if (ws) ws.close();
             });
@@ -1201,6 +1614,9 @@ const app = createApp({
                 jobs.value = Array.isArray(fetched) ? fetched : [];
                 const validIds = new Set(jobs.value.map(j => j.job_id));
                 selectedJobIds.value = selectedJobIds.value.filter(id => validIds.has(id));
+                if (!jobs.value.length) {
+                    showJobSelection.value = false;
+                }
                 if (activeJobId) {
                     if (!jobs.value.some(j => j.job_id === activeJobId)) {
                         activeJob.value = null;
@@ -1217,9 +1633,17 @@ const app = createApp({
                 activeJob.value = null;
                 return;
             }
+            // Expand immediately so chevron state stays in sync with click state.
+            activeJob.value = {
+                ...job,
+                results: Array.isArray(job.results) ? job.results : []
+            };
+            resultViewTab.value = 'prediction';
             try {
                 const fulJob = await fetchJson(`/api/jobs/${job.job_id}`);
-                activeJob.value = fulJob;
+                if (activeJob.value && activeJob.value.job_id === job.job_id) {
+                    activeJob.value = fulJob;
+                }
                 nextTick(() => {
                     if (typeof lucide !== 'undefined') lucide.createIcons();
                 });
@@ -1287,6 +1711,7 @@ const app = createApp({
                 deletingJobId.value = job.job_id;
                 await fetchJson(`/api/jobs/${encodeURIComponent(job.job_id)}?delete_output=false`, { method: 'DELETE' });
                 selectedJobIds.value = selectedJobIds.value.filter(id => id !== job.job_id);
+                if (!selectedJobIds.value.length) showJobSelection.value = false;
                 if (activeJob.value && activeJob.value.job_id === job.job_id) {
                     activeJob.value = null;
                 }
@@ -1304,6 +1729,7 @@ const app = createApp({
         const toggleJobSelection = (job) => {
             if (!job || !job.job_id) return;
             if (job.status === 'running' || job.status === 'cancelling') return;
+            showJobSelection.value = true;
             if (isJobSelected(job.job_id)) {
                 selectedJobIds.value = selectedJobIds.value.filter(id => id !== job.job_id);
             } else {
@@ -1314,8 +1740,10 @@ const app = createApp({
         const toggleSelectAllJobs = () => {
             if (allSelectableSelected.value) {
                 selectedJobIds.value = [];
+                showJobSelection.value = false;
                 return;
             }
+            showJobSelection.value = true;
             selectedJobIds.value = [...selectableJobIds.value];
         };
 
@@ -1340,6 +1768,7 @@ const app = createApp({
                 const notFound = Array.isArray(res.not_found_job_ids) ? res.not_found_job_ids : [];
 
                 selectedJobIds.value = selectedJobIds.value.filter(id => !deleted.includes(id));
+                if (!selectedJobIds.value.length) showJobSelection.value = false;
                 if (activeJob.value && deleted.includes(activeJob.value.job_id)) {
                     activeJob.value = null;
                 }
@@ -1373,11 +1802,11 @@ const app = createApp({
 
         const getResultImagePath = (res) => {
             if (!res) return '';
-            if (resultViewTab.value === 'pasted' && res.pasted_preview_path) {
-                return String(res.pasted_preview_path);
+            if (resultViewTab.value === 'prediction') {
+                return String(res.prediction_preview_path || res.pasted_preview_path || res.image_path || '');
             }
-            if (resultViewTab.value === 'prediction' && res.prediction_preview_path) {
-                return String(res.prediction_preview_path);
+            if (resultViewTab.value === 'pasted') {
+                return String(res.pasted_preview_path || res.prediction_preview_path || res.image_path || '');
             }
             return String(res.image_path || '');
         };
@@ -1418,6 +1847,10 @@ const app = createApp({
             let latestJobId = null;
 
             try {
+                if (mode === 'manual') {
+                    await runManualSegmentation();
+                    return;
+                }
                 // Visual OneShot
                 if (mode === 'visual') {
                     const file = singleImageUpload.value?.files[0];
@@ -1538,7 +1971,21 @@ const app = createApp({
                 if (selectedReference.value) {
                     selectReference(selectedReference.value, { toggle: false }); // Trigger reload
                 }
+            } else if (newTab === 'manual') {
+                imageObj = null; canvasImageLoaded.value = false; redrawCanvas();
+                resetCanvasViewport();
+                loadManualImages({ keepCurrent: true });
             }
+        });
+
+        watch(selectedDatasets, () => {
+            if (activeTab.value !== 'manual') return;
+            loadManualImages({ keepCurrent: true });
+        }, { deep: true });
+
+        watch(() => config.value.recursive, () => {
+            if (activeTab.value !== 'manual') return;
+            loadManualImages({ keepCurrent: true });
         });
 
         return {
@@ -1552,16 +1999,19 @@ const app = createApp({
             templateAssets, selectedTemplates, toggleTemplateSelection,
             config,
             jobs, activeJob, resultViewTab, toggleJob, downloadResult, downloadJobResult, deleteJob, stopJob, isDownloading, deletingJobId, stoppingJobId,
-            selectedJobIds, selectedJobCount, isBatchDeleting, allSelectableSelected, isJobSelected, toggleJobSelection, toggleSelectAllJobs, batchDeleteSelectedJobs,
+            selectedJobIds, selectedJobCount, showJobCheckboxes, isBatchDeleting, allSelectableSelected, isJobSelected, toggleJobSelection, toggleSelectAllJobs, batchDeleteSelectedJobs,
             modelStatus, modelStatusText, modelStatusPillClass, modelStatusDotClass, modelStatusTitle,
             buildExternalViewerUrl, getResultImagePath, openExternalViewer,
-            autoLogs, formatTimeShort,
+            autoLogs, formatTimeShort, formatTimeCompact, formatJobTitle, formatJobTypeCompact, formatJobStatusCompact, getJobStatusBadgeClass,
             mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
             activateCanvasPaste,
             handleCanvasPaste,
             isCanvasDragActive, handleCanvasDragEnter, handleCanvasDragOver, handleCanvasDragLeave, handleCanvasDrop,
             singleImageUpload, loadSingleVisualImage,
             previewInstances, previewBusy, requestReferencePreview,
+            manualImages, manualImageIndex, manualImageLoading, manualSegBusy, manualSaveBusy, manualAnnotations,
+            manualActiveImageName, manualTotalImages, manualHasPrev, manualHasNext,
+            goManualPrevImage, goManualNextImage, runManualSegmentation, deleteManualAnnotation,
             canSubmit, submitTask
         };
     }

@@ -13,6 +13,8 @@ class JobState:
     job_type: str
     owner: str
     output_dir: str | None
+    image_dir: str | None = None
+    conf: float | None = None
     status: str = "queued"
     message: str = "Job queued"
     progress: float = 0.0
@@ -37,6 +39,8 @@ class JobState:
             "job_id": self.job_id,
             "job_type": self.job_type,
             "owner": self.owner,
+            "image_dir": self.image_dir,
+            "conf": self.conf,
             "status": self.status,
             "message": self.message,
             "progress": self.progress,
@@ -61,9 +65,23 @@ class JobManager:
         self._jobs: dict[str, JobState] = {}
         self._lock = Lock()
 
-    def create_job(self, job_type: str, output_dir: str | None, owner: str) -> JobState:
+    def create_job(
+        self,
+        job_type: str,
+        output_dir: str | None,
+        owner: str,
+        image_dir: str | None = None,
+        conf: float | None = None,
+    ) -> JobState:
         with self._lock:
-            job = JobState(job_id=uuid4().hex, job_type=job_type, output_dir=output_dir, owner=owner)
+            job = JobState(
+                job_id=uuid4().hex,
+                job_type=job_type,
+                output_dir=output_dir,
+                owner=owner,
+                image_dir=image_dir,
+                conf=conf,
+            )
             job.bump()
             self._jobs[job.job_id] = job
             return job

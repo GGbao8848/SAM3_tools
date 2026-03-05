@@ -123,8 +123,10 @@
             :class="advSettingsOpen ? 'bg-primary-50 border-primary-300 text-primary-700' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:border-slate-300'">
             <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
             {{ t('advSettings') }}
-            <i data-lucide="chevron-down" class="w-3 h-3 transition-transform duration-200"
-              :class="advSettingsOpen ? 'rotate-180' : ''"></i>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              class="w-3 h-3 transition-transform duration-200" :class="advSettingsOpen ? 'rotate-90' : ''">
+              <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
           </button>
 
           <!-- Advanced Settings Dropdown Panel (Anchored to header, overlays right sidebar) -->
@@ -322,18 +324,21 @@
 
       <!-- Left Sidebar: Assets Manager -->
       <aside
-        class="col-span-12 2xl:col-span-2 xl:col-span-3 lg:col-span-3 flex flex-col gap-4 overflow-y-auto h-full pr-2">
+        class="col-span-12 2xl:col-span-2 xl:col-span-3 lg:col-span-3 flex flex-col gap-4 overflow-hidden h-full pr-2">
 
         <!-- Datasets -->
         <div
           class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col transition-all overflow-hidden"
           :class="isDatasetsOpen ? 'flex-1 min-h-[150px]' : 'shrink-0'">
-          <div
-            class="px-4 py-3 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
-            :class="isDatasetsOpen ? 'border-slate-100' : ''" @click="isDatasetsOpen = !isDatasetsOpen">
+            <div
+              class="px-4 py-3 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
+              :class="isDatasetsOpen ? 'border-slate-100' : ''" @click="isDatasetsOpen = !isDatasetsOpen">
             <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2 select-none">
-              <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 transition-transform duration-200"
-                :class="isDatasetsOpen ? 'rotate-90' : ''"></i>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                class="w-4 h-4 text-slate-400 transition-transform duration-200"
+                :class="isDatasetsOpen ? 'rotate-90' : ''">
+                <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
               <i data-lucide="folder" class="w-4 h-4 text-primary-500"></i> {{ t('datasets') }}
             </h2>
             <button @click.stop="refreshStorage" :title="t('refresh')"
@@ -352,7 +357,7 @@
               </div>
             </div>
 
-            <div class="flex flex-col gap-1.5 max-h-[30vh] overflow-y-auto">
+            <div class="flex flex-col gap-1.5 overflow-y-auto flex-1 min-h-0 custom-scrollbar">
               <div v-if="!datasets.length"
                 class="text-[11px] text-slate-400 text-center py-2 border border-slate-100 rounded-md border-dashed">
                 {{ t('noDatasets') }}
@@ -366,8 +371,11 @@
                   <div class="overflow-hidden flex items-center gap-1.5 flex-1">
                     <button @click.stop="toggleDatasetExpand(ds.dataset_id)"
                       class="text-slate-400 hover:text-slate-600 p-0.5 rounded transition-colors flex-shrink-0">
-                      <i data-lucide="chevron-right" class="w-4 h-4 transition-transform duration-200"
-                        :class="expandedDatasets[ds.dataset_id] ? 'rotate-90' : ''"></i>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        class="w-4 h-4 transition-transform duration-200"
+                        :class="expandedDatasets[ds.dataset_id] ? 'rotate-90' : ''">
+                        <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"></path>
+                      </svg>
                     </button>
                     <div class="overflow-hidden">
                       <div class="font-mono text-[12px] text-slate-800 truncate" :title="ds.dataset_id">{{ ds.dataset_id
@@ -417,19 +425,22 @@
 
           <!-- Reference Images (Visual Prompt) -->
           <div
-            class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col transition-all overflow-hidden shrink-0"
-            :class="!isReferenceOpen ? '' : ''">
+            class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col transition-all overflow-hidden"
+            :class="isReferenceOpen ? 'flex-1 min-h-[150px]' : 'shrink-0'">
             <div
               class="px-4 py-3 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
               :class="isReferenceOpen ? 'border-slate-100' : ''" @click="isReferenceOpen = !isReferenceOpen">
               <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2 select-none">
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 transition-transform duration-200"
-                  :class="isReferenceOpen ? 'rotate-90' : ''"></i>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  class="w-4 h-4 text-slate-400 transition-transform duration-200"
+                  :class="isReferenceOpen ? 'rotate-90' : ''">
+                  <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"></path>
+                </svg>
                 <i data-lucide="image" class="w-4 h-4 text-emerald-500"></i> {{ t('referenceList') }}
               </h2>
             </div>
 
-            <div v-show="isReferenceOpen" class="p-4 pt-1 flex flex-col gap-3">
+            <div v-show="isReferenceOpen" class="p-4 pt-1 flex flex-col gap-3 flex-1 min-h-0">
               <div class="relative group shrink-0">
                 <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" accept="image/*"
                   @change="e => handleAssetUpload(e.target, 'reference')">
@@ -438,7 +449,7 @@
                   <p class="text-[12px] text-slate-500 font-medium">{{ t('uploadRefImage') }}</p>
                 </div>
               </div>
-              <div class="flex flex-col gap-1.5 max-h-[15vh] overflow-y-auto">
+              <div class="flex flex-col gap-1.5 overflow-y-auto flex-1 min-h-0 custom-scrollbar">
                 <div v-for="item in referenceAssets" :key="item.path"
                   class="group p-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2"
                   :class="selectedReference === item.path ? 'border-emerald-500 bg-emerald-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
@@ -465,8 +476,11 @@
               class="px-4 py-3 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
               :class="isPatchOpen ? 'border-slate-100' : ''" @click="isPatchOpen = !isPatchOpen">
               <h2 class="font-mono font-semibold text-[14px] flex items-center gap-2 select-none">
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 transition-transform duration-200"
-                  :class="isPatchOpen ? 'rotate-90' : ''"></i>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  class="w-4 h-4 text-slate-400 transition-transform duration-200"
+                  :class="isPatchOpen ? 'rotate-90' : ''">
+                  <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"></path>
+                </svg>
                 <i data-lucide="scissors" class="w-4 h-4 text-amber-500"></i> {{ t('patchAssets') }}
               </h2>
               <span v-show="selectedTemplates.length"
@@ -483,7 +497,7 @@
                   <p class="text-[12px] text-slate-500 font-medium">{{ t('uploadPatch') }}</p>
                 </div>
               </div>
-              <div class="flex flex-col gap-1.5 overflow-y-auto flex-1 custom-scrollbar">
+              <div class="flex flex-col gap-1.5 overflow-y-auto flex-1 min-h-0 custom-scrollbar">
                 <div v-for="item in templateAssets" :key="item.path"
                   class="group p-2 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-2"
                   :class="selectedTemplates.includes(item.path) ? 'border-amber-500 bg-amber-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
@@ -510,9 +524,30 @@
 
         <!-- Main Canvas takes full height now -->
 
-        <!-- Visual / Template Mode Canvas -->
-        <div v-show="activeTab === 'template' || activeTab === 'visual'"
+        <!-- Visual / Template / Manual Mode Canvas -->
+        <div v-show="activeTab === 'template' || activeTab === 'visual' || activeTab === 'manual'"
           class="flex-1 bg-slate-100 flex flex-col relative overflow-hidden p-4">
+          <div v-if="activeTab === 'manual'"
+            class="mb-2 px-3 py-2 bg-white border border-slate-200 rounded-lg text-[11px] flex items-center justify-between gap-3">
+            <div class="min-w-0 flex-1 text-slate-600 font-mono truncate"
+              :title="manualActiveImageName || t('manualLoadingImages')">
+              <span class="text-primary-600 font-semibold">{{ Math.max(0, manualImageIndex + 1) }}</span>/<span>{{
+                manualTotalImages }}</span>
+              <span class="mx-1.5 text-slate-300">|</span>{{ manualActiveImageName || '-' }}
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button @click="goManualPrevImage"
+                :disabled="!manualHasPrev || manualImageLoading || manualSegBusy || manualSaveBusy"
+                class="px-2 py-1 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 text-slate-600 text-[10px] font-semibold cursor-pointer">
+                A · {{ t('manualPrev') }}
+              </button>
+              <button @click="goManualNextImage"
+                :disabled="!manualHasNext || manualImageLoading || manualSegBusy || manualSaveBusy"
+                class="px-2 py-1 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 text-slate-600 text-[10px] font-semibold cursor-pointer">
+                D · {{ t('manualNext') }}
+              </button>
+            </div>
+          </div>
           <div
             class="bg-white rounded-lg shadow-inner w-full h-full border border-slate-200 overflow-auto relative transition-colors"
             :class="isCanvasDragActive ? 'border-emerald-400 bg-emerald-50/20 ring-2 ring-emerald-200' : ''"
@@ -531,7 +566,32 @@
               class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-slate-400 font-mono text-sm bg-slate-50/50">
               <i data-lucide="image" class="w-10 h-10 opacity-30 mb-3 text-primary-500"></i>
               <p v-if="activeTab === 'visual'">{{ t('uploadSourceHint') }}</p>
+              <p v-else-if="activeTab === 'manual' && !selectedDatasets.length">{{ t('targetRequired') }}</p>
+              <p v-else-if="activeTab === 'manual' && manualImageLoading">{{ t('manualLoadingImages') }}</p>
+              <p v-else-if="activeTab === 'manual' && !manualTotalImages">{{ t('manualNoImages') }}</p>
+              <p v-else-if="activeTab === 'manual'">{{ t('manualDrawHint') }}</p>
               <p v-else>{{ t('selectRefHint') }}</p>
+            </div>
+
+            <div v-if="activeTab === 'manual' && canvasImageLoaded"
+              class="absolute top-3 right-3 w-[220px] max-h-[55%] bg-white/95 border border-slate-200 rounded-lg shadow-sm p-2 flex flex-col gap-1.5">
+              <div class="text-[10px] font-mono text-slate-600 flex items-center justify-between">
+                <span>{{ t('manualResultList') }}</span>
+                <span class="text-primary-600 font-semibold">{{ manualAnnotations.length }}</span>
+              </div>
+              <div v-if="manualAnnotations.length" class="overflow-y-auto flex flex-col gap-1 pr-0.5 custom-scrollbar">
+                <div v-for="(ann, idx) in manualAnnotations" :key="ann.id + '-' + idx"
+                  class="text-[10px] border border-slate-200 rounded px-2 py-1 flex items-center justify-between gap-2">
+                  <span class="font-mono text-slate-600 truncate">#{{ idx + 1 }}
+                    <span v-if="ann.score !== null" class="text-slate-400 ml-1">{{ Number(ann.score).toFixed(3) }}</span>
+                  </span>
+                  <button @click.stop="deleteManualAnnotation(idx)" :disabled="manualSaveBusy || manualSegBusy"
+                    class="text-rose-600 border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-40 px-1.5 py-0.5 rounded cursor-pointer">
+                    {{ t('manualDelete') }}
+                  </button>
+                </div>
+              </div>
+              <div v-else class="text-[10px] text-slate-400 text-center py-1">{{ t('noResults') }}</div>
             </div>
           </div>
 
@@ -563,6 +623,11 @@
                 class="text-[11px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-100 rounded px-2 py-0.5">
                 {{ previewInstances.length }} inst
               </span>
+              <div class="w-px h-4 bg-slate-200"></div>
+            </template>
+            <template v-else-if="activeTab === 'manual'">
+              <span class="text-xs font-medium text-slate-600">{{ manualSegBusy ? t('manualAutoSegmenting') :
+                t('runCurrent') }}</span>
               <div class="w-px h-4 bg-slate-200"></div>
             </template>
             <button @click="clearBox"
@@ -603,12 +668,21 @@
           class="text-rose-500 flex items-center gap-1.5 font-medium bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-100">
           <i data-lucide="alert-circle" class="w-3.5 h-3.5"></i> {{ t('targetRequired') }}
         </span>
+        <span v-if="activeTab === 'manual' && selectedDatasets.length > 1"
+          class="text-amber-700 font-medium bg-amber-50 px-2.5 py-1 rounded border border-amber-200 text-[10px]">
+          {{ t('manualDatasetHint') }}
+        </span>
       </template>
     </div>
 
-    <button @click="submitTask" :disabled="!canSubmit"
+    <button v-if="activeTab !== 'manual'" @click="submitTask" :disabled="!canSubmit"
       class="bg-cta-500 hover:bg-cta-600 disabled:bg-slate-200 disabled:text-slate-400 disabled:border-slate-300 text-white px-6 py-2 rounded-lg font-semibold text-[13px] shadow-sm transition-all flex items-center gap-2 cursor-pointer border border-transparent">
       <i data-lucide="play" class="w-4 h-4"></i> {{ t('run') }} {{ activeTabLabel }}
+    </button>
+    <button v-else @click="runManualSegmentation"
+      :disabled="!canvasImageLoaded || !activeBox || manualImageLoading || manualSegBusy || manualSaveBusy"
+      class="bg-cta-500 hover:bg-cta-600 disabled:bg-slate-200 disabled:text-slate-400 disabled:border-slate-300 text-white px-6 py-2 rounded-lg font-semibold text-[13px] shadow-sm transition-all flex items-center gap-2 cursor-pointer border border-transparent">
+      <i data-lucide="play" class="w-4 h-4"></i> {{ manualSegBusy ? t('manualAutoSegmenting') : t('runCurrent') }}
     </button>
   </div>
   </section>
@@ -711,26 +785,27 @@
 
           <!-- Header -->
           <div class="cursor-pointer font-mono" @click="toggleJob(job)">
-            <div class="flex justify-between items-center mb-1 text-slate-800">
-              <div class="flex items-center gap-1.5">
-                <input type="checkbox" :checked="isJobSelected(job.job_id)"
-                  :disabled="job.status === 'running' || job.status === 'cancelling'"
-                  @click.stop="toggleJobSelection(job)"
-                  class="w-3.5 h-3.5 rounded border-slate-300 text-primary-600 focus:ring-primary-500/40 disabled:opacity-40 cursor-pointer">
-                <i data-lucide="chevron-right" class="w-3.5 h-3.5 transition-transform text-slate-400"
-                  :class="{'rotate-90': activeJob && activeJob.job_id === job.job_id}"></i>
-                <span class="font-semibold">{{ job.job_id.slice(0, 8) }}</span>
-              </div>
-              <span class="font-medium" :class="{
-                      'text-cta-600': job.status==='completed',
-                      'text-amber-600': job.status==='running' || job.status==='cancelling' || job.status==='queued',
-                      'text-slate-500': job.status==='cancelled',
-                      'text-rose-600': job.status==='failed'
-                    }">{{
-                job.status }}</span>
+            <div class="items-center gap-1.5 mb-1 text-slate-800"
+              :class="showJobCheckboxes ? 'grid grid-cols-[14px_14px_minmax(0,1fr)_auto]' : 'grid grid-cols-[14px_minmax(0,1fr)_auto]'">
+              <input v-if="showJobCheckboxes" type="checkbox" :checked="isJobSelected(job.job_id)"
+                :disabled="job.status === 'running' || job.status === 'cancelling'" @click.stop="toggleJobSelection(job)"
+                class="w-3.5 h-3.5 rounded border-slate-300 text-primary-600 focus:ring-primary-500/40 disabled:opacity-40 cursor-pointer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                class="w-3.5 h-3.5 text-slate-400 transition-transform duration-200"
+                :class="activeJob && activeJob.job_id === job.job_id ? 'rotate-90' : ''">
+                <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+              <span class="font-semibold truncate min-w-0" :title="formatJobTitle(job) + ' | ' + job.job_id.slice(0, 8)">{{
+                formatJobTitle(job) }}</span>
+              <span class="inline-flex items-center justify-center min-w-[56px] h-5 px-1.5 rounded border text-[9px] font-semibold tracking-wide"
+                :class="getJobStatusBadgeClass(job.status)">{{ formatJobStatusCompact(job.status) }}</span>
             </div>
-            <div class="text-[9.5px] text-slate-500 truncate pl-5">{{ job.job_type }} | {{
-              formatTimeShort(job.created_at) }}</div>
+            <div class="text-[9px] text-slate-500 truncate flex items-center gap-1.5"
+              :class="showJobCheckboxes ? 'pl-[35px]' : 'pl-[19px]'">
+              <span class="px-1 py-0.5 rounded border border-slate-200 bg-slate-50 text-slate-600">{{
+                formatJobTypeCompact(job.job_type) }}</span>
+              <span>{{ formatTimeCompact(job.created_at) }}</span>
+            </div>
           </div>
 
           <!-- Expandable Results -->
@@ -738,14 +813,14 @@
             class="mt-2 border-t border-primary-100/60 pt-2 pl-2 flex flex-col gap-2 relative">
             <!-- Result view tab (compact pill) -->
             <div class="flex gap-1 relative z-10 w-full">
-              <button @click.stop="resultViewTab = 'pasted'"
-                :class="resultViewTab === 'pasted' ? 'bg-primary-500 text-white border-primary-500' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'"
-                class="flex-1 py-0.5 rounded text-[9.5px] font-sans font-medium transition-colors border">{{
-                t('pastedPreview') }}</button>
               <button @click.stop="resultViewTab = 'prediction'"
                 :class="resultViewTab === 'prediction' ? 'bg-primary-500 text-white border-primary-500' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'"
                 class="flex-1 py-0.5 rounded text-[9.5px] font-sans font-medium transition-colors border">{{
                 t('predictionResult') }}</button>
+              <button @click.stop="resultViewTab = 'pasted'"
+                :class="resultViewTab === 'pasted' ? 'bg-primary-500 text-white border-primary-500' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'"
+                class="flex-1 py-0.5 rounded text-[9.5px] font-sans font-medium transition-colors border">{{
+                t('pastedPreview') }}</button>
             </div>
             <!-- Icon-only action buttons -->
             <div class="flex gap-1.5 justify-end">
@@ -783,9 +858,7 @@
                 <div :title="getResultImagePath(res) ? buildExternalViewerUrl(getResultImagePath(res)) : ''"
                   :class="getResultImagePath(res) ? 'cursor-pointer' : ''"
                   @click.stop="getResultImagePath(res) && openExternalViewer(res)">
-                  <lazy-image v-if="resultViewTab === 'pasted'" :path="res.pasted_preview_path"
-                    :base-dir="activeJob.output_dir"></lazy-image>
-                  <lazy-image v-if="resultViewTab === 'prediction'" :path="res.prediction_preview_path"
+                  <lazy-image :path="resultViewTab === 'prediction' ? (res.prediction_preview_path || res.pasted_preview_path) : (res.pasted_preview_path || res.prediction_preview_path)"
                     :base-dir="activeJob.output_dir"></lazy-image>
                 </div>
               </div>

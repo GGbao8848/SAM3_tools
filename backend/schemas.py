@@ -103,6 +103,59 @@ class OneShotVisualResponse(BaseModel):
     image_height: int = 0
 
 
+class ManualImageItem(BaseModel):
+    path: str
+    filename: str
+
+
+class ManualImageListResponse(BaseModel):
+    image_dir: str
+    total_images: int = 0
+    images: list[ManualImageItem] = Field(default_factory=list)
+
+
+class ManualVisualSegmentRequest(BaseModel):
+    image_path: str
+    example_bbox: list[float]
+    conf: float = Field(default=0.25, ge=0.0, le=1.0)
+    half: bool = True
+    save_visualization: bool = False
+    prompt_label: str = "object"
+    output_dir: str | None = None
+
+
+class ManualVisualSegmentResponse(BaseModel):
+    image_path: str
+    image_name: str
+    output_dir: str
+    example_bbox_xyxy: list[float]
+    num_instances: int
+    xml_path: str
+    json_path: str
+    annotations: list[dict[str, Any]] = Field(default_factory=list)
+    image_width: int = 0
+    image_height: int = 0
+
+
+class ManualAnnotationSaveRequest(BaseModel):
+    image_path: str
+    annotations: list[dict[str, Any]] = Field(default_factory=list)
+    output_dir: str | None = None
+    prompt_label: str = "object"
+
+
+class ManualAnnotationSaveResponse(BaseModel):
+    image_path: str
+    image_name: str
+    output_dir: str
+    num_instances: int
+    xml_path: str
+    json_path: str
+    annotations: list[dict[str, Any]] = Field(default_factory=list)
+    image_width: int = 0
+    image_height: int = 0
+
+
 class JobCreateResponse(BaseModel):
     job_id: str
     status: str
@@ -124,6 +177,8 @@ class JobStateResponse(BaseModel):
     job_id: str
     job_type: str
     owner: str
+    image_dir: str | None = None
+    conf: float | None = None
     status: str
     message: str
     progress: float
