@@ -514,7 +514,7 @@
         <div v-show="activeTab === 'template' || activeTab === 'visual'"
           class="flex-1 bg-slate-100 flex flex-col relative overflow-hidden p-4">
           <div class="bg-white rounded-lg shadow-inner w-full h-full border border-slate-200 overflow-auto relative"
-            ref="canvasWrapper">
+            ref="canvasWrapper" tabindex="0" @pointerdown="activateCanvasPaste" @paste.prevent.stop="handleCanvasPaste">
             <div class="min-w-full min-h-full flex items-center justify-center">
               <canvas ref="mainCanvas" class="cursor-crosshair touch-none shrink-0" :style="canvasStyle"
                 @wheel.stop.prevent="onCanvasWheel" @pointerdown="onCanvasDown" @pointermove="onCanvasMove"

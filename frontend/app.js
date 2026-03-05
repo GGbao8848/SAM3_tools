@@ -313,6 +313,7 @@ const app = createApp({
         });
         let pollTimer = null;
         let ws = null;
+        const intervalIds = [];
 
         // Canvas State
         const mainCanvas = ref(null);
@@ -321,6 +322,8 @@ const app = createApp({
         const canvasImageLoaded = ref(false);
         const previewInstances = ref([]);
         const previewBusy = ref(false);
+        const canvasPasteArmed = ref(false);
+        const handledPasteEvents = new WeakSet();
 
         // Internal state for canvas drawing
         let imageObj = null;
@@ -585,6 +588,56 @@ const app = createApp({
             }
         };
 
+        const buildClipboardFileName = (fileOrBlob) => {
+            const mime = String(fileOrBlob?.type || '').toLowerCase();
+            const extMap = {
+                'image/png': 'png',
+                'image/jpeg': 'jpg',
+                'image/jpg': 'jpg',
+                'image/webp': 'webp',
+                'image/gif': 'gif',
+                'image/bmp': 'bmp'
+            };
+            const ext = extMap[mime] || 'png';
+            return `clipboard-${Date.now()}.${ext}`;
+        };
+
+        const normalizeImageFile = (fileOrBlob) => {
+            if (!fileOrBlob) return null;
+            const type = String(fileOrBlob.type || '').toLowerCase();
+            if (!type.startsWith('image/')) return null;
+            if (fileOrBlob instanceof File && fileOrBlob.name) return fileOrBlob;
+            return new File(
+                [fileOrBlob],
+                buildClipboardFileName(fileOrBlob),
+                { type: type || 'image/png', lastModified: Date.now() }
+            );
+        };
+
+        const uploadAssetFile = async (file, category) => {
+            const normalized = normalizeImageFile(file);
+            if (!normalized) throw new Error('Invalid image file');
+
+            const form = new FormData();
+            form.set('image', normalized, normalized.name || buildClipboardFileName(normalized));
+            form.set('category', category === 'reference' ? 'template_reference' : 'template_patch');
+            appendLog(`Uploading asset ${normalized.name || 'clipboard-image'}...`);
+
+            const res = await fetchJson('/api/files/upload_image', { method: 'POST', body: form });
+            await refreshStorage();
+
+            if (category === 'reference') {
+                await selectReference(res.path || '');
+            } else {
+                const path = res.path || '';
+                if (path && !selectedTemplates.value.includes(path)) {
+                    selectedTemplates.value = [...selectedTemplates.value, path];
+                }
+            }
+            appendLog(`Asset uploaded`, 'ok');
+            return res;
+        };
+
         const toggleTemplateSelection = (path) => {
             if (!path) return;
             if (selectedTemplates.value.includes(path)) {
@@ -680,23 +733,7 @@ const app = createApp({
             if (!file) return;
             input.value = ''; // reset
             try {
-                const form = new FormData();
-                form.set('image', file);
-                form.set('category', category === 'reference' ? 'template_reference' : 'template_patch');
-                appendLog(`Uploading asset ${file.name}...`);
-
-                const res = await fetchJson('/api/files/upload_image', { method: 'POST', body: form });
-                await refreshStorage();
-
-                if (category === 'reference') {
-                    await selectReference(res.path || '');
-                } else {
-                    const path = res.path || '';
-                    if (path && !selectedTemplates.value.includes(path)) {
-                        selectedTemplates.value = [...selectedTemplates.value, path];
-                    }
-                }
-                appendLog(`Asset uploaded`, 'ok');
+                await uploadAssetFile(file, category);
             } catch (err) {
                 appendLog(`Upload failed: ${err.message}`, 'err');
             }
@@ -905,6 +942,7 @@ const app = createApp({
         };
 
         const onCanvasDown = (e) => {
+            canvasPasteArmed.value = true;
             if (!canvasImageLoaded.value) return;
             isDrawing.value = true;
             startPoint.value = getPointerPos(e);
@@ -946,6 +984,126 @@ const app = createApp({
             redrawCanvas();
         };
 
+        const activateCanvasPaste = () => {
+            canvasPasteArmed.value = true;
+            nextTick(() => {
+                try {
+                    canvasWrapper.value?.focus({ preventScroll: true });
+                } catch (err) {
+                    // ignore focus failures on older browsers
+                }
+            });
+        };
+
+        const handleGlobalPointerDown = (e) => {
+            const wrap = canvasWrapper.value;
+            if (!wrap) {
+                canvasPasteArmed.value = false;
+                return;
+            }
+            canvasPasteArmed.value = wrap.contains(e.target);
+        };
+
+        const getClipboardImageFile = (clipboardData) => {
+            if (!clipboardData || !clipboardData.items) return null;
+            for (const item of clipboardData.items) {
+                if (!item || item.kind !== 'file') continue;
+                const file = item.getAsFile ? item.getAsFile() : null;
+                const normalized = normalizeImageFile(file);
+                if (normalized) return normalized;
+            }
+            return null;
+        };
+
+        const dataUrlToFile = (dataUrl) => {
+            const text = String(dataUrl || '');
+            const match = text.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+            if (!match) return null;
+            const mime = String(match[1] || '').toLowerCase();
+            const b64 = String(match[2] || '');
+            const bin = atob(b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const blob = new Blob([bytes], { type: mime || 'image/png' });
+            return normalizeImageFile(blob);
+        };
+
+        const getClipboardImageFromHtml = (clipboardData) => {
+            if (!clipboardData || typeof clipboardData.getData !== 'function') return null;
+            const html = String(clipboardData.getData('text/html') || '').trim();
+            if (!html) return null;
+            try {
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const img = doc.querySelector('img[src^="data:image/"]');
+                const src = String(img?.getAttribute('src') || '');
+                return dataUrlToFile(src);
+            } catch (err) {
+                return null;
+            }
+        };
+
+        const getClipboardImageFromText = (clipboardData) => {
+            if (!clipboardData || typeof clipboardData.getData !== 'function') return null;
+            const text = String(clipboardData.getData('text/plain') || '').trim();
+            if (!text.startsWith('data:image/')) return null;
+            return dataUrlToFile(text);
+        };
+
+        const readClipboardImageViaNavigator = async () => {
+            if (!navigator?.clipboard?.read) return null;
+            try {
+                const items = await navigator.clipboard.read();
+                for (const item of items || []) {
+                    const imageType = Array.isArray(item.types)
+                        ? item.types.find(type => String(type || '').toLowerCase().startsWith('image/'))
+                        : '';
+                    if (!imageType) continue;
+                    const blob = await item.getType(imageType);
+                    const normalized = normalizeImageFile(blob);
+                    if (normalized) return normalized;
+                }
+                return null;
+            } catch (err) {
+                return null;
+            }
+        };
+
+        const resolveClipboardImageFile = async (clipboardData) => {
+            const directFile = getClipboardImageFile(clipboardData);
+            if (directFile) return directFile;
+            const htmlFile = getClipboardImageFromHtml(clipboardData);
+            if (htmlFile) return htmlFile;
+            const textFile = getClipboardImageFromText(clipboardData);
+            if (textFile) return textFile;
+            return await readClipboardImageViaNavigator();
+        };
+
+        const processPasteEvent = async (e) => {
+            if (!e || typeof e !== 'object') return;
+            if (handledPasteEvents.has(e)) return;
+            handledPasteEvents.add(e);
+            if (!canvasPasteArmed.value) return;
+            if (activeTab.value !== 'template' && activeTab.value !== 'visual') return;
+            const imageFile = await resolveClipboardImageFile(e.clipboardData);
+            if (!imageFile) return;
+            if (e.cancelable) e.preventDefault();
+            try {
+                await uploadAssetFile(imageFile, 'reference');
+                appendLog('Clipboard image pasted to Reference List', 'ok');
+            } catch (err) {
+                appendLog(`Paste failed: ${err.message}`, 'err');
+            }
+        };
+
+        const handleCanvasPaste = async (e) => {
+            if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+            await processPasteEvent(e);
+        };
+
+        const handleGlobalPaste = async (e) => {
+            await processPasteEvent(e);
+        };
+
         // Resize observer for canvas
         onMounted(() => {
             const observer = new ResizeObserver(() => {
@@ -955,17 +1113,26 @@ const app = createApp({
                 }
             });
             if (canvasWrapper.value) observer.observe(canvasWrapper.value);
-            onUnmounted(() => observer.disconnect());
+            window.addEventListener('paste', handleGlobalPaste);
+            window.addEventListener('pointerdown', handleGlobalPointerDown, true);
 
             // Initial checks
             if (authUsername.value) saveAuth();
             else refreshJobsList(); // to show empty state
 
-            setInterval(refreshJobsList, 5000);
-            setInterval(() => refreshModelStatus(true), 3000);
-            setInterval(() => {
+            intervalIds.push(setInterval(refreshJobsList, 5000));
+            intervalIds.push(setInterval(() => refreshModelStatus(true), 3000));
+            intervalIds.push(setInterval(() => {
                 if (typeof lucide !== 'undefined') lucide.createIcons();
-            }, 1000);
+            }, 1000));
+
+            onUnmounted(() => {
+                observer.disconnect();
+                window.removeEventListener('paste', handleGlobalPaste);
+                window.removeEventListener('pointerdown', handleGlobalPointerDown, true);
+                for (const id of intervalIds) clearInterval(id);
+                if (ws) ws.close();
+            });
         });
 
         // Jobs Logic
@@ -1337,6 +1504,8 @@ const app = createApp({
             buildExternalViewerUrl, getResultImagePath, openExternalViewer,
             autoLogs, formatTimeShort,
             mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
+            activateCanvasPaste,
+            handleCanvasPaste,
             singleImageUpload, loadSingleVisualImage,
             previewInstances, previewBusy, requestReferencePreview,
             canSubmit, submitTask
