@@ -323,6 +323,7 @@ const app = createApp({
         const previewInstances = ref([]);
         const previewBusy = ref(false);
         const canvasPasteArmed = ref(false);
+        const isCanvasDragActive = ref(false);
         const handledPasteEvents = new WeakSet();
 
         // Internal state for canvas drawing
@@ -1095,6 +1096,58 @@ const app = createApp({
             }
         };
 
+        const getDataTransferImageFile = (dataTransfer) => {
+            if (!dataTransfer) return null;
+            const items = Array.from(dataTransfer.items || []);
+            for (const item of items) {
+                if (!item || item.kind !== 'file') continue;
+                const file = item.getAsFile ? item.getAsFile() : null;
+                const normalized = normalizeImageFile(file);
+                if (normalized) return normalized;
+            }
+            const files = Array.from(dataTransfer.files || []);
+            for (const file of files) {
+                const normalized = normalizeImageFile(file);
+                if (normalized) return normalized;
+            }
+            return null;
+        };
+
+        const handleCanvasDragEnter = (e) => {
+            const imageFile = getDataTransferImageFile(e?.dataTransfer);
+            if (!imageFile) return;
+            isCanvasDragActive.value = true;
+            canvasPasteArmed.value = true;
+        };
+
+        const handleCanvasDragOver = (e) => {
+            const imageFile = getDataTransferImageFile(e?.dataTransfer);
+            if (!imageFile) return;
+            isCanvasDragActive.value = true;
+            canvasPasteArmed.value = true;
+            if (e?.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        };
+
+        const handleCanvasDragLeave = (e) => {
+            const current = e?.currentTarget;
+            const related = e?.relatedTarget;
+            if (current && related && current.contains(related)) return;
+            isCanvasDragActive.value = false;
+        };
+
+        const handleCanvasDrop = async (e) => {
+            isCanvasDragActive.value = false;
+            canvasPasteArmed.value = true;
+            const imageFile = getDataTransferImageFile(e?.dataTransfer);
+            if (!imageFile) return;
+            try {
+                await uploadAssetFile(imageFile, 'reference');
+                appendLog('Dropped image imported to Reference List', 'ok');
+            } catch (err) {
+                appendLog(`Drop import failed: ${err.message}`, 'err');
+            }
+        };
+
         const handleCanvasPaste = async (e) => {
             if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
             await processPasteEvent(e);
@@ -1506,6 +1559,7 @@ const app = createApp({
             mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
             activateCanvasPaste,
             handleCanvasPaste,
+            isCanvasDragActive, handleCanvasDragEnter, handleCanvasDragOver, handleCanvasDragLeave, handleCanvasDrop,
             singleImageUpload, loadSingleVisualImage,
             previewInstances, previewBusy, requestReferencePreview,
             canSubmit, submitTask
