@@ -1470,7 +1470,12 @@ def delete_storage_dataset(dataset_id: str, current_user: str = Depends(get_curr
 
 
 @app.get("/api/storage/datasets/{dataset_id}/images")
-def list_dataset_images(dataset_id: str, current_user: str = Depends(get_current_user)) -> list[dict[str, str]]:
+def list_dataset_images(
+    dataset_id: str,
+    recursive: bool = True,
+    limit: int = 50,
+    current_user: str = Depends(get_current_user),
+) -> list[dict[str, str]]:
     dataset_name = str(dataset_id or "").strip()
     if not _is_safe_resource_name(dataset_name):
         raise HTTPException(status_code=400, detail=f"Invalid dataset_id: {dataset_id}")
@@ -1479,13 +1484,16 @@ def list_dataset_images(dataset_id: str, current_user: str = Depends(get_current
         files_dir = dataset_dir / "files"
         if not files_dir.exists() or not files_dir.is_dir():
             return []
-        
+
         preferred_dir = _pick_default_uploaded_image_dir(files_dir)
-        images = collect_images(preferred_dir, True, None)
-        
-        # Return at most 50 images to avoid overloading frontend
+        images = collect_images(preferred_dir, bool(recursive), None)
+
+        max_count = 50 if limit is None else int(limit)
+        if max_count > 0:
+            images = images[:max_count]
+
         results = []
-        for p in images[:50]:
+        for p in images:
             results.append({
                 "filename": p.name,
                 "path": _relative_user_path(current_user, p)
@@ -1502,7 +1510,7 @@ def list_manual_images(
     current_user: str = Depends(get_current_user),
 ) -> ManualImageListResponse:
     resolved_dir = _resolve_input_image_dir(current_user, image_dir)
-    images, _used_recursive = _collect_images_with_fallback(resolved_dir, bool(recursive), None)
+    images = collect_images(resolved_dir, bool(recursive), None)
     items = [
         ManualImageItem(
             path=_relative_user_path(current_user, p),

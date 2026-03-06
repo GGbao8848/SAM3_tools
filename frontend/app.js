@@ -1020,8 +1020,31 @@ const app = createApp({
             const previousPath = keepCurrent ? manualActiveImagePath.value : '';
             try {
                 manualImageLoading.value = true;
-                const res = await fetchJson(`/api/manual/images?image_dir=${encodeURIComponent(datasetDir)}&recursive=${config.value.recursive ? 'true' : 'false'}`);
-                const images = Array.isArray(res?.images) ? res.images : [];
+                const resolveDatasetId = () => {
+                    const matched = datasets.value.find(ds => String(ds?.image_dir || '') === String(datasetDir || ''));
+                    if (matched?.dataset_id) return String(matched.dataset_id);
+                    const normalized = String(datasetDir || '').replace(/\\/g, '/');
+                    const hit = normalized.match(/(?:^|\/)datasets\/([^/]+)/);
+                    return hit && hit[1] ? String(hit[1]) : '';
+                };
+
+                const fetchManualList = async () => {
+                    try {
+                        const res = await fetchJson(`/api/manual/images?image_dir=${encodeURIComponent(datasetDir)}&recursive=${config.value.recursive ? 'true' : 'false'}`);
+                        const images = Array.isArray(res?.images) ? res.images : [];
+                        return images;
+                    } catch (err) {
+                        const msg = String(err?.message || '');
+                        if (!/not found|http 404/i.test(msg)) throw err;
+                        const datasetId = resolveDatasetId();
+                        if (!datasetId) throw err;
+                        appendLog('Manual API not found, fallback to dataset image list', 'warn');
+                        const legacy = await fetchJson(`/api/storage/datasets/${encodeURIComponent(datasetId)}/images?recursive=${config.value.recursive ? 'true' : 'false'}&limit=0`);
+                        return Array.isArray(legacy) ? legacy : [];
+                    }
+                };
+
+                const images = await fetchManualList();
                 manualImages.value = images.map(it => ({
                     path: String(it.path || ''),
                     filename: String(it.filename || '')
