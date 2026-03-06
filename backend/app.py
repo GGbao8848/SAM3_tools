@@ -53,6 +53,8 @@ from backend.schemas import (
     ManualAnnotationSaveResponse,
     ManualImageItem,
     ManualImageListResponse,
+    ManualResultLoadRequest,
+    ManualResultLoadResponse,
     ManualVisualSegmentRequest,
     ManualVisualSegmentResponse,
     ModelStatusResponse,
@@ -1959,6 +1961,58 @@ async def manual_visual_segment(
         num_instances=len(annotations),
         xml_path=_relative_user_path(current_user, xml_path),
         json_path=_relative_user_path(current_user, json_path),
+        annotations=annotations,
+        image_width=int(iw),
+        image_height=int(ih),
+    )
+
+
+@app.post("/api/manual/load-result", response_model=ManualResultLoadResponse)
+async def manual_load_result(
+    request: ManualResultLoadRequest,
+    current_user: str = Depends(get_current_user),
+) -> ManualResultLoadResponse:
+    source_path = _resolve_user_path(current_user, request.image_path, must_exist=True, expect_dir=False)
+    if source_path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"Unsupported image extension: {source_path.suffix.lower()}")
+
+    image_bgr = await asyncio.to_thread(cv2.imread, str(source_path))
+    if image_bgr is None:
+        raise HTTPException(status_code=400, detail=f"Failed to read image: {source_path}")
+    ih, iw = image_bgr.shape[:2]
+    if iw <= 1 or ih <= 1:
+        raise HTTPException(status_code=400, detail="Invalid source image size")
+
+    target_output_dir = _resolve_manual_output_dir(current_user, request.output_dir)
+    default_label = str(request.prompt_label or "object").strip() or "object"
+
+    raw_annotations: list[dict[str, Any]] = []
+    json_candidate: Path | None = None
+    if request.json_path and str(request.json_path).strip():
+        json_candidate = _resolve_user_path(current_user, str(request.json_path).strip(), must_exist=True, expect_dir=False)
+    else:
+        expected_json = target_output_dir / f"{_manual_output_stem(current_user, source_path)}.json"
+        if expected_json.exists() and expected_json.is_file():
+            json_candidate = expected_json
+
+    if json_candidate is not None:
+        if json_candidate.suffix.lower() != ".json":
+            raise HTTPException(status_code=400, detail=f"Expected json annotation file: {json_candidate.name}")
+        try:
+            raw = await asyncio.to_thread(json_candidate.read_text, encoding="utf-8")
+            parsed = json.loads(raw)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=f"Failed to read annotation json: {exc}") from exc
+        if isinstance(parsed, dict) and isinstance(parsed.get("annotations"), list):
+            raw_annotations = parsed.get("annotations") or []
+
+    annotations = _sanitize_manual_annotations(raw_annotations, iw, ih, default_label=default_label)
+
+    return ManualResultLoadResponse(
+        image_path=_relative_user_path(current_user, source_path),
+        image_name=source_path.name,
+        output_dir=_relative_user_path(current_user, target_output_dir),
+        num_instances=len(annotations),
         annotations=annotations,
         image_width=int(iw),
         image_height=int(ih),

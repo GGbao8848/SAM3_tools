@@ -156,6 +156,23 @@ class ManualAnnotationSaveResponse(BaseModel):
     image_height: int = 0
 
 
+class ManualResultLoadRequest(BaseModel):
+    image_path: str
+    json_path: str | None = None
+    output_dir: str | None = None
+    prompt_label: str = "object"
+
+
+class ManualResultLoadResponse(BaseModel):
+    image_path: str
+    image_name: str
+    output_dir: str
+    num_instances: int
+    annotations: list[dict[str, Any]] = Field(default_factory=list)
+    image_width: int = 0
+    image_height: int = 0
+
+
 class JobCreateResponse(BaseModel):
     job_id: str
     status: str

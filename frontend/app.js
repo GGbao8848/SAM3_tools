@@ -125,7 +125,11 @@ const i18nStrings = {
         manualResultList: '分割结果',
         manualAutoSegmenting: '自动分割中...',
         manualDelete: '删除',
+        manualReplace: '改',
+        manualReplaceCancel: '取消改',
+        manualReplaceHint: '已选择替换目标，框选后将替换该实例',
         manualDatasetHint: '手动标注仅使用首个已选数据集',
+        manualDropHint: '可将任务历史结果拖拽到画布继续编辑',
         // Text mode
         textPromptLabel: '文本提示词（逗号分隔）',
         textPromptPlaceholder: 'person, helmet, car',
@@ -216,7 +220,11 @@ const i18nStrings = {
         manualResultList: 'Results',
         manualAutoSegmenting: 'Auto segmenting...',
         manualDelete: 'Delete',
+        manualReplace: 'Replace',
+        manualReplaceCancel: 'Cancel',
+        manualReplaceHint: 'Replace target selected, draw a box to update it',
         manualDatasetHint: 'Manual mode uses the first selected dataset only',
+        manualDropHint: 'Drag completed result to canvas for editing',
         // Text mode
         textPromptLabel: 'Text Prompts (Comma Separated)',
         textPromptPlaceholder: 'person, helmet, car',
@@ -356,12 +364,14 @@ const app = createApp({
         const manualSegBusy = ref(false);
         const manualSaveBusy = ref(false);
         const manualAnnotations = ref([]);
+        const manualReplaceIndex = ref(-1);
         const manualDatasetDir = ref('');
         const manualActiveImagePath = ref('');
         const manualActiveImageName = ref('');
         const manualOutputDir = ref('');
         const manualAnnotationCache = ref({});
         const manualImageLoadSeq = ref(0);
+        const manualImportingFromDrop = ref(false);
 
         // Internal state for canvas drawing
         let imageObj = null;
@@ -371,7 +381,7 @@ const app = createApp({
         const activeBox = ref(null); // {x1, y1, x2, y2}
         const canvasZoom = ref(1);
         const canvasBaseSize = ref({ width: 1, height: 1 });
-        const CANVAS_ZOOM_MIN = 0.25;
+        const CANVAS_ZOOM_MIN = 0.02;
         const CANVAS_ZOOM_MAX = 6;
         const CANVAS_ZOOM_STEP = 1.1;
 
@@ -949,6 +959,9 @@ const app = createApp({
                     [imagePath]: normalized
                 };
             }
+            if (manualReplaceIndex.value >= normalized.length) {
+                manualReplaceIndex.value = -1;
+            }
             redrawCanvas();
         };
 
@@ -957,6 +970,7 @@ const app = createApp({
             manualActiveImagePath.value = '';
             manualActiveImageName.value = '';
             manualAnnotations.value = [];
+            manualReplaceIndex.value = -1;
             previewInstances.value = [];
             activeBox.value = null;
             imageObj = null;
@@ -987,6 +1001,7 @@ const app = createApp({
                 manualImageIndex.value = idx;
                 manualActiveImagePath.value = item.path;
                 manualActiveImageName.value = item.filename || '';
+                manualReplaceIndex.value = -1;
                 activeBox.value = null;
                 const cached = manualAnnotationCache.value[item.path];
                 applyManualAnnotations(Array.isArray(cached) ? cached : [], item.path, { updateCache: false });
@@ -1116,8 +1131,35 @@ const app = createApp({
                 });
                 if (manualActiveImagePath.value !== targetPath) return;
                 manualOutputDir.value = String(res.output_dir || manualOutputDir.value || '');
-                applyManualAnnotations(res.annotations || [], targetPath, { updateCache: true });
-                appendLog(`Manual segmented: ${manualAnnotations.value.length} instance(s)`, 'ok');
+                const existing = normalizeManualAnnotationList(manualAnnotations.value);
+                const incoming = normalizeManualAnnotationList(res.annotations || []);
+                const replaceIdx = Number(manualReplaceIndex.value);
+                const replacing = Number.isInteger(replaceIdx) && replaceIdx >= 0 && replaceIdx < existing.length;
+                if (!incoming.length) {
+                    appendLog(replacing ? 'Replace produced no result, keep original' : 'No new instance found', 'warn');
+                    return;
+                }
+
+                let merged = [];
+                if (replacing) {
+                    merged = [...existing];
+                    merged.splice(replaceIdx, 1, ...incoming);
+                } else {
+                    merged = [...existing, ...incoming];
+                }
+                applyManualAnnotations(merged, targetPath, { updateCache: true });
+                const saved = await saveManualAnnotations(merged, { silent: true });
+                if (!saved) {
+                    applyManualAnnotations(existing, targetPath, { updateCache: true });
+                    appendLog('Manual merge save failed', 'err');
+                    return;
+                }
+                if (replacing) {
+                    manualReplaceIndex.value = -1;
+                    appendLog(`Manual replaced: #${replaceIdx + 1} -> +${incoming.length}, total ${merged.length}`, 'ok');
+                } else {
+                    appendLog(`Manual segmented: +${incoming.length}, total ${merged.length}`, 'ok');
+                }
             } catch (err) {
                 appendLog(`Manual segmentation failed: ${err.message}`, 'err');
             } finally {
@@ -1166,9 +1208,145 @@ const app = createApp({
             if (!ok) {
                 applyManualAnnotations(backup, manualActiveImagePath.value, { updateCache: true });
             } else {
+                if (manualReplaceIndex.value === idx) manualReplaceIndex.value = -1;
+                else if (manualReplaceIndex.value > idx) manualReplaceIndex.value -= 1;
                 appendLog(`Manual instance deleted: #${idx + 1}`, 'ok');
             }
             manualSaveBusy.value = false;
+        };
+
+        const prepareManualReplace = (idx) => {
+            if (manualSegBusy.value || manualSaveBusy.value) return;
+            if (!Number.isInteger(idx) || idx < 0 || idx >= manualAnnotations.value.length) return;
+            manualReplaceIndex.value = manualReplaceIndex.value === idx ? -1 : idx;
+        };
+
+        const getJobResultDragPayload = (dataTransfer) => {
+            if (!dataTransfer || typeof dataTransfer.getData !== 'function') return null;
+            let raw = String(dataTransfer.getData('application/x-sam3-job-result') || '').trim();
+            if (!raw) {
+                const text = String(dataTransfer.getData('text/plain') || '').trim();
+                const prefix = 'sam3-job-result:';
+                if (text.startsWith(prefix)) raw = text.slice(prefix.length).trim();
+            }
+            if (!raw) return null;
+            try {
+                const parsed = JSON.parse(raw);
+                const imagePath = String(parsed?.image_path || '').trim();
+                if (!imagePath) return null;
+                return {
+                    image_path: imagePath,
+                    image_name: String(parsed?.image_name || '').trim(),
+                    json_path: String(parsed?.json_path || '').trim(),
+                    output_dir: String(parsed?.output_dir || '').trim()
+                };
+            } catch (err) {
+                return null;
+            }
+        };
+
+        const inferFilenameFromPath = (path) => {
+            const normalized = String(path || '').replace(/\\/g, '/');
+            const parts = normalized.split('/').filter(Boolean);
+            return parts.length ? parts[parts.length - 1] : '';
+        };
+
+        const startJobResultDrag = (e, res, job) => {
+            const imagePath = String(res?.image_path || '').trim();
+            if (!imagePath || !e?.dataTransfer) return;
+            const payload = {
+                image_path: imagePath,
+                image_name: String(res?.image_name || inferFilenameFromPath(imagePath)),
+                json_path: String(res?.json_path || '').trim(),
+                output_dir: String(job?.output_dir || '').trim()
+            };
+            const text = JSON.stringify(payload);
+            try {
+                e.dataTransfer.setData('application/x-sam3-job-result', text);
+                e.dataTransfer.setData('text/plain', `sam3-job-result:${text}`);
+                e.dataTransfer.effectAllowed = 'copy';
+            } catch (err) {
+                // ignore drag payload failures
+            }
+        };
+
+        const loadManualImageByPath = async (imagePath, imageName = '') => {
+            const path = String(imagePath || '').trim();
+            if (!path) return false;
+            const seq = manualImageLoadSeq.value + 1;
+            manualImageLoadSeq.value = seq;
+            manualImageLoading.value = true;
+            try {
+                const res = await fetch(`/api/files/image?path=${encodeURIComponent(path)}`, { headers: buildAuthHeaders() });
+                if (!res.ok) throw new Error(`Load image failed: HTTP ${res.status}`);
+                const blob = await res.blob();
+                await loadBlobIntoCanvas(blob);
+                if (manualImageLoadSeq.value !== seq) return false;
+
+                const filename = String(imageName || inferFilenameFromPath(path) || '').trim();
+                const list = [...manualImages.value];
+                let idx = list.findIndex(it => it.path === path);
+                if (idx < 0) {
+                    list.unshift({ path, filename });
+                    idx = 0;
+                } else if (filename && !list[idx].filename) {
+                    list[idx] = { ...list[idx], filename };
+                }
+                manualImages.value = list;
+                manualImageIndex.value = idx;
+                manualActiveImagePath.value = path;
+                manualActiveImageName.value = filename || list[idx]?.filename || '';
+                manualReplaceIndex.value = -1;
+                activeBox.value = null;
+                applyManualAnnotations([], path, { updateCache: false });
+                return true;
+            } catch (err) {
+                if (manualImageLoadSeq.value === seq) appendLog(`Manual image load failed: ${err.message}`, 'err');
+                return false;
+            } finally {
+                if (manualImageLoadSeq.value === seq) manualImageLoading.value = false;
+            }
+        };
+
+        const importJobResultToManual = async (payload) => {
+            const imagePath = String(payload?.image_path || '').trim();
+            if (!imagePath) return;
+            manualImportingFromDrop.value = true;
+            try {
+                if (activeTab.value !== 'manual') {
+                    activeTab.value = 'manual';
+                    await nextTick();
+                }
+
+                const imageName = String(payload?.image_name || inferFilenameFromPath(imagePath));
+                const loaded = await loadManualImageByPath(imagePath, imageName);
+                if (!loaded) return;
+
+                const outputDir = String(payload?.output_dir || '').trim();
+                if (outputDir) manualOutputDir.value = outputDir;
+
+                try {
+                    const req = {
+                        image_path: imagePath,
+                        json_path: String(payload?.json_path || '').trim() || null,
+                        output_dir: manualOutputDir.value || null,
+                        prompt_label: String(config.value.prompt_label || 'object')
+                    };
+                    const res = await fetchJson('/api/manual/load-result', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(req)
+                    });
+                    if (manualActiveImagePath.value !== imagePath) return;
+                    manualOutputDir.value = String(res.output_dir || manualOutputDir.value || '');
+                    applyManualAnnotations(res.annotations || [], imagePath, { updateCache: true });
+                    appendLog(`Manual result imported: ${manualAnnotations.value.length} instance(s)`, 'ok');
+                } catch (err) {
+                    appendLog(`Import result failed: ${err.message}`, 'err');
+                }
+            } finally {
+                manualImportingFromDrop.value = false;
+            }
         };
 
         const isEditableElement = (el) => {
@@ -1212,7 +1390,7 @@ const app = createApp({
                     imageObj = img;
                     canvasImageLoaded.value = true;
                     resetCanvasViewport();
-                    fitCanvas();
+                    fitCanvas(true);
                     redrawCanvas();
                     URL.revokeObjectURL(url);
                     resolve();
@@ -1238,22 +1416,30 @@ const app = createApp({
             }
         };
 
-        const fitCanvas = () => {
+        const fitCanvas = (resetZoom = true) => {
             if (!imageObj || !mainCanvas.value || !canvasWrapper.value) return;
             const wrap = canvasWrapper.value;
             const rw = Math.max(wrap.clientWidth - 4, 300);
             const rh = Math.max(wrap.clientHeight - 4, 200);
-            const ratio = Math.min(rw / imageObj.naturalWidth, rh / imageObj.naturalHeight, 1);
 
-            mainCanvas.value.width = Math.max(1, Math.round(imageObj.naturalWidth * ratio));
-            mainCanvas.value.height = Math.max(1, Math.round(imageObj.naturalHeight * ratio));
+            mainCanvas.value.width = Math.max(1, Math.round(imageObj.naturalWidth));
+            mainCanvas.value.height = Math.max(1, Math.round(imageObj.naturalHeight));
             canvasBaseSize.value = {
                 width: mainCanvas.value.width,
                 height: mainCanvas.value.height
             };
 
-            canvasScale.x = imageObj.naturalWidth / mainCanvas.value.width;
-            canvasScale.y = imageObj.naturalHeight / mainCanvas.value.height;
+            canvasScale.x = 1;
+            canvasScale.y = 1;
+
+            if (resetZoom) {
+                const fitRatio = Math.min(
+                    rw / Math.max(1, imageObj.naturalWidth),
+                    rh / Math.max(1, imageObj.naturalHeight),
+                    1
+                );
+                canvasZoom.value = Number(Math.max(0.05, fitRatio).toFixed(4));
+            }
         };
 
         const redrawCanvas = () => {
@@ -1261,6 +1447,8 @@ const app = createApp({
             if (!ctx) return;
             ctx.clearRect(0, 0, mainCanvas.value.width, mainCanvas.value.height);
             if (imageObj) {
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = 'high';
                 ctx.drawImage(imageObj, 0, 0, mainCanvas.value.width, mainCanvas.value.height);
             }
             if (previewInstances.value.length) {
@@ -1549,14 +1737,16 @@ const app = createApp({
 
         const handleCanvasDragEnter = (e) => {
             const imageFile = getDataTransferImageFile(e?.dataTransfer);
-            if (!imageFile) return;
+            const jobPayload = getJobResultDragPayload(e?.dataTransfer);
+            if (!imageFile && !jobPayload) return;
             isCanvasDragActive.value = true;
             canvasPasteArmed.value = true;
         };
 
         const handleCanvasDragOver = (e) => {
             const imageFile = getDataTransferImageFile(e?.dataTransfer);
-            if (!imageFile) return;
+            const jobPayload = getJobResultDragPayload(e?.dataTransfer);
+            if (!imageFile && !jobPayload) return;
             isCanvasDragActive.value = true;
             canvasPasteArmed.value = true;
             if (e?.dataTransfer) e.dataTransfer.dropEffect = 'copy';
@@ -1572,6 +1762,11 @@ const app = createApp({
         const handleCanvasDrop = async (e) => {
             isCanvasDragActive.value = false;
             canvasPasteArmed.value = true;
+            const jobPayload = getJobResultDragPayload(e?.dataTransfer);
+            if (jobPayload) {
+                await importJobResultToManual(jobPayload);
+                return;
+            }
             const imageFile = getDataTransferImageFile(e?.dataTransfer);
             if (!imageFile) return;
             try {
@@ -1595,7 +1790,7 @@ const app = createApp({
         onMounted(() => {
             const observer = new ResizeObserver(() => {
                 if (canvasImageLoaded.value) {
-                    fitCanvas();
+                    fitCanvas(false);
                     redrawCanvas();
                 }
             });
@@ -1980,6 +2175,7 @@ const app = createApp({
         watch(activeTab, (newTab) => {
             activeBox.value = null; // Clear box on tab switch
             previewInstances.value = [];
+            if (newTab !== 'manual') manualReplaceIndex.value = -1;
             // Clear box if switching to visual -> template or vice versa and source changed
             if (newTab === 'visual') {
                 selectedReference.value = ''; // Detach template ref
@@ -1997,17 +2193,21 @@ const app = createApp({
             } else if (newTab === 'manual') {
                 imageObj = null; canvasImageLoaded.value = false; redrawCanvas();
                 resetCanvasViewport();
-                loadManualImages({ keepCurrent: true });
+                if (!manualImportingFromDrop.value) {
+                    loadManualImages({ keepCurrent: true });
+                }
             }
         });
 
         watch(selectedDatasets, () => {
             if (activeTab.value !== 'manual') return;
+            if (manualImportingFromDrop.value) return;
             loadManualImages({ keepCurrent: true });
         }, { deep: true });
 
         watch(() => config.value.recursive, () => {
             if (activeTab.value !== 'manual') return;
+            if (manualImportingFromDrop.value) return;
             loadManualImages({ keepCurrent: true });
         });
 
@@ -2025,6 +2225,7 @@ const app = createApp({
             selectedJobIds, selectedJobCount, showJobCheckboxes, isBatchDeleting, allSelectableSelected, isJobSelected, toggleJobSelection, toggleSelectAllJobs, batchDeleteSelectedJobs,
             modelStatus, modelStatusText, modelStatusPillClass, modelStatusDotClass, modelStatusTitle,
             buildExternalViewerUrl, getResultImagePath, openExternalViewer,
+            startJobResultDrag,
             autoLogs, formatTimeShort, formatTimeCompact, formatJobTitle, formatJobTypeCompact, formatJobStatusCompact, getJobStatusBadgeClass,
             mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
             activateCanvasPaste,
@@ -2032,9 +2233,9 @@ const app = createApp({
             isCanvasDragActive, handleCanvasDragEnter, handleCanvasDragOver, handleCanvasDragLeave, handleCanvasDrop,
             singleImageUpload, loadSingleVisualImage,
             previewInstances, previewBusy, requestReferencePreview,
-            manualImages, manualImageIndex, manualImageLoading, manualSegBusy, manualSaveBusy, manualAnnotations,
+            manualImages, manualImageIndex, manualImageLoading, manualSegBusy, manualSaveBusy, manualAnnotations, manualReplaceIndex,
             manualActiveImageName, manualTotalImages, manualHasPrev, manualHasNext,
-            goManualPrevImage, goManualNextImage, runManualSegmentation, deleteManualAnnotation,
+            goManualPrevImage, goManualNextImage, runManualSegmentation, deleteManualAnnotation, prepareManualReplace,
             canSubmit, submitTask
         };
     }
