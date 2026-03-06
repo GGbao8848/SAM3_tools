@@ -552,40 +552,42 @@
               <p v-else>{{ t('selectRefHint') }}</p>
             </div>
 
-            <div v-if="activeTab === 'manual' && canvasImageLoaded"
-              class="absolute top-3 right-3 w-[220px] max-h-[55%] bg-white/95 border border-slate-200 rounded-lg shadow-sm p-2 flex flex-col gap-1.5">
-              <div class="text-[10px] font-mono text-slate-600 flex items-center justify-between">
-                <span>{{ t('manualResultList') }}</span>
-                <span class="text-primary-600 font-semibold">{{ manualAnnotations.length }}</span>
-              </div>
-              <div v-if="manualReplaceIndex >= 0"
-                class="text-[9px] px-1.5 py-1 rounded border border-amber-200 bg-amber-50 text-amber-700">
-                #{{ manualReplaceIndex + 1 }} · {{ t('manualReplaceHint') }}
-              </div>
-              <div v-if="manualAnnotations.length" class="overflow-y-auto flex flex-col gap-1 pr-0.5 custom-scrollbar">
-                <div v-for="(ann, idx) in manualAnnotations" :key="ann.id + '-' + idx"
-                  class="text-[10px] border rounded px-2 py-1 flex items-center justify-between gap-2"
-                  :class="manualReplaceIndex === idx ? 'border-amber-300 bg-amber-50/60' : 'border-slate-200'">
-                  <span class="font-mono text-slate-600 truncate">#{{ idx + 1 }}
-                    <span v-if="ann.score !== null" class="text-slate-400 ml-1">{{ Number(ann.score).toFixed(3) }}</span>
-                  </span>
-                  <div class="flex items-center gap-1">
-                    <button @click.stop="prepareManualReplace(idx)" :disabled="manualSaveBusy || manualSegBusy"
-                      class="border px-1.5 py-0.5 rounded disabled:opacity-40 cursor-pointer"
-                      :class="manualReplaceIndex === idx
-                        ? 'text-amber-700 border-amber-300 bg-amber-100 hover:bg-amber-200'
-                        : 'text-slate-600 border-slate-200 bg-slate-50 hover:bg-slate-100'">
-                      {{ manualReplaceIndex === idx ? t('manualReplaceCancel') : t('manualReplace') }}
-                    </button>
-                    <button @click.stop="deleteManualAnnotation(idx)" :disabled="manualSaveBusy || manualSegBusy"
-                      class="text-rose-600 border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-40 px-1.5 py-0.5 rounded cursor-pointer">
-                      {{ t('manualDelete') }}
-                    </button>
-                  </div>
+          </div>
+
+          <div v-if="activeTab === 'manual' && canvasImageLoaded"
+            class="absolute top-3 right-3 w-[236px] max-h-[238px] bg-white/95 border border-slate-200 rounded-lg shadow-sm p-2 flex flex-col gap-1.5 z-20 overflow-hidden">
+            <div class="text-[10px] font-mono text-slate-600 flex items-center justify-between">
+              <span>{{ t('manualResultList') }}</span>
+              <span class="text-primary-600 font-semibold">{{ manualAnnotations.length }}</span>
+            </div>
+            <div v-if="manualReplaceIndex >= 0"
+              class="text-[9px] px-1.5 py-1 rounded border border-amber-200 bg-amber-50 text-amber-700">
+              #{{ manualReplaceIndex + 1 }} · {{ t('manualReplaceHint') }}
+            </div>
+            <div v-if="manualAnnotations.length"
+              class="overflow-y-auto flex flex-col gap-1 pr-0.5 custom-scrollbar max-h-[150px]">
+              <div v-for="(ann, idx) in manualAnnotations" :key="ann.id + '-' + idx"
+                class="text-[10px] border rounded px-2 py-1 flex items-center justify-between gap-2"
+                :class="manualReplaceIndex === idx ? 'border-amber-300 bg-amber-50/60' : 'border-slate-200'">
+                <span class="font-mono text-slate-600 truncate">#{{ idx + 1 }}
+                  <span v-if="ann.score !== null" class="text-slate-400 ml-1">{{ Number(ann.score).toFixed(3) }}</span>
+                </span>
+                <div class="flex items-center gap-1">
+                  <button @click.stop="prepareManualReplace(idx)" :disabled="manualSaveBusy || manualSegBusy"
+                    class="border px-1.5 py-0.5 rounded disabled:opacity-40 cursor-pointer"
+                    :class="manualReplaceIndex === idx
+                      ? 'text-amber-700 border-amber-300 bg-amber-100 hover:bg-amber-200'
+                      : 'text-slate-600 border-slate-200 bg-slate-50 hover:bg-slate-100'">
+                    {{ manualReplaceIndex === idx ? t('manualReplaceCancel') : t('manualReplace') }}
+                  </button>
+                  <button @click.stop="deleteManualAnnotation(idx)" :disabled="manualSaveBusy || manualSegBusy"
+                    class="text-rose-600 border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-40 px-1.5 py-0.5 rounded cursor-pointer">
+                    {{ t('manualDelete') }}
+                  </button>
                 </div>
               </div>
-              <div v-else class="text-[10px] text-slate-400 text-center py-1">{{ t('noResults') }}</div>
             </div>
+            <div v-else class="text-[10px] text-slate-400 text-center py-1">{{ t('noResults') }}</div>
           </div>
 
         </div>
@@ -904,7 +906,7 @@
   </main>
   </div>
 
-  <script src="/static/app.js?v=20260306b"></script>
+  <script src="/static/app.js?v=20260306d"></script>
   <script>
     // Initialize icons
     if (window.lucide && typeof window.lucide.createIcons === 'function') {
