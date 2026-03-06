@@ -119,11 +119,16 @@ const i18nStrings = {
         manualMode: '手动标注',
         manualLoadingImages: '加载图像列表中...',
         manualNoImages: '当前数据集中无图像',
-        manualDrawHint: '在当前图上框选目标后将自动分割并保存',
+        manualDrawHint: 'Q 键框选单目标，E 键按阈值分割全图；鼠标拖拽可平移',
         manualPrev: '上一张',
         manualNext: '下一张',
         manualResultList: '分割结果',
         manualAutoSegmenting: '自动分割中...',
+        manualRunAll: '全图分割',
+        manualQuickConf: '快速阈值',
+        manualShortcutHint: 'Q 单目标 | E 全图 | 鼠标拖拽平移',
+        manualPanMode: '平移',
+        manualSingleMode: '单目标',
         manualDelete: '删除',
         manualReplace: '改',
         manualReplaceCancel: '取消改',
@@ -214,11 +219,16 @@ const i18nStrings = {
         manualMode: 'Manual Annotate',
         manualLoadingImages: 'Loading image list...',
         manualNoImages: 'No images in current dataset',
-        manualDrawHint: 'Draw a box on current image to auto segment and save',
+        manualDrawHint: 'Press Q to box one target, E to segment all by threshold; drag mouse to pan',
         manualPrev: 'Prev',
         manualNext: 'Next',
         manualResultList: 'Results',
         manualAutoSegmenting: 'Auto segmenting...',
+        manualRunAll: 'Segment All',
+        manualQuickConf: 'Quick Conf',
+        manualShortcutHint: 'Q Single | E All | Drag to Pan',
+        manualPanMode: 'Pan',
+        manualSingleMode: 'Single',
         manualDelete: 'Delete',
         manualReplace: 'Replace',
         manualReplaceCancel: 'Cancel',
@@ -365,6 +375,8 @@ const app = createApp({
         const manualSaveBusy = ref(false);
         const manualAnnotations = ref([]);
         const manualReplaceIndex = ref(-1);
+        const manualSelectionMode = ref('pan'); // pan | single
+        const canvasBoxDrawArmed = ref(false); // template/visual: draw only when armed
         const manualDatasetDir = ref('');
         const manualActiveImagePath = ref('');
         const manualActiveImageName = ref('');
@@ -377,6 +389,8 @@ const app = createApp({
         let imageObj = null;
         let canvasScale = { x: 1, y: 1 };
         const isDrawing = ref(false);
+        const isPanningCanvas = ref(false);
+        const panStartPoint = ref({ x: 0, y: 0, left: 0, top: 0 });
         const startPoint = ref({ x: 0, y: 0 });
         const activeBox = ref(null); // {x1, y1, x2, y2}
         const canvasZoom = ref(1);
@@ -401,6 +415,18 @@ const app = createApp({
             height: `${Math.max(1, Math.round(canvasBaseSize.value.height * canvasZoom.value))}px`
         }));
         const canvasZoomPercent = computed(() => `${Math.round(canvasZoom.value * 100)}%`);
+        const canvasCursorClass = computed(() => {
+            if (isPanningCanvas.value) return 'cursor-grabbing';
+            if (activeTab.value === 'manual') {
+                if (manualSelectionMode.value === 'single') return 'cursor-crosshair';
+                return canvasImageLoaded.value ? 'cursor-grab' : 'cursor-default';
+            }
+            if (activeTab.value === 'template' || activeTab.value === 'visual') {
+                if (canvasBoxDrawArmed.value) return 'cursor-crosshair';
+                return canvasImageLoaded.value ? 'cursor-grab' : 'cursor-default';
+            }
+            return 'cursor-crosshair';
+        });
         const canSubmit = computed(() => {
             if (activeTab.value === 'manual') return false;
             if (activeTab.value === 'visual') return canvasImageLoaded.value && activeBox.value;
@@ -971,6 +997,7 @@ const app = createApp({
             manualActiveImageName.value = '';
             manualAnnotations.value = [];
             manualReplaceIndex.value = -1;
+            manualSelectionMode.value = 'pan';
             previewInstances.value = [];
             activeBox.value = null;
             imageObj = null;
@@ -1002,6 +1029,7 @@ const app = createApp({
                 manualActiveImagePath.value = item.path;
                 manualActiveImageName.value = item.filename || '';
                 manualReplaceIndex.value = -1;
+                manualSelectionMode.value = 'pan';
                 activeBox.value = null;
                 const cached = manualAnnotationCache.value[item.path];
                 applyManualAnnotations(Array.isArray(cached) ? cached : [], item.path, { updateCache: false });
@@ -1160,8 +1188,47 @@ const app = createApp({
                 } else {
                     appendLog(`Manual segmented: +${incoming.length}, total ${merged.length}`, 'ok');
                 }
+                activeBox.value = null;
+                redrawCanvas();
             } catch (err) {
                 appendLog(`Manual segmentation failed: ${err.message}`, 'err');
+            } finally {
+                manualSegBusy.value = false;
+            }
+        };
+
+        const runManualSegmentAll = async () => {
+            if (activeTab.value !== 'manual') return;
+            if (manualSegBusy.value) return;
+            if (!manualActiveImagePath.value) {
+                appendLog('No manual image loaded', 'warn');
+                return;
+            }
+            const targetPath = manualActiveImagePath.value;
+            manualSegBusy.value = true;
+            try {
+                const payload = {
+                    image_path: targetPath,
+                    conf: Number(config.value.conf || 0.25),
+                    half: true,
+                    save_visualization: !!config.value.save_visualization,
+                    prompt_label: String(config.value.prompt_label || 'object'),
+                    output_dir: manualOutputDir.value || null
+                };
+                const res = await fetchJson('/api/manual/segment-all', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (manualActiveImagePath.value !== targetPath) return;
+                manualOutputDir.value = String(res.output_dir || manualOutputDir.value || '');
+                manualReplaceIndex.value = -1;
+                manualSelectionMode.value = 'pan';
+                activeBox.value = null;
+                applyManualAnnotations(res.annotations || [], targetPath, { updateCache: true });
+                appendLog(`Manual all segmented: ${manualAnnotations.value.length}`, 'ok');
+            } catch (err) {
+                appendLog(`Manual all segmentation failed: ${err.message}`, 'err');
             } finally {
                 manualSegBusy.value = false;
             }
@@ -1297,6 +1364,7 @@ const app = createApp({
                 manualActiveImagePath.value = path;
                 manualActiveImageName.value = filename || list[idx]?.filename || '';
                 manualReplaceIndex.value = -1;
+                manualSelectionMode.value = 'pan';
                 activeBox.value = null;
                 applyManualAnnotations([], path, { updateCache: false });
                 return true;
@@ -1357,19 +1425,64 @@ const app = createApp({
         };
 
         const handleGlobalKeydown = (e) => {
-            if (activeTab.value !== 'manual') return;
             if (e.defaultPrevented) return;
             if (e.metaKey || e.ctrlKey || e.altKey) return;
             if (isEditableElement(e.target)) return;
             const key = String(e.key || '').toLowerCase();
-            if (key === 'a') {
-                e.preventDefault();
-                goManualPrevImage();
+            if (activeTab.value === 'manual') {
+                if (key === 'a') {
+                    e.preventDefault();
+                    goManualPrevImage();
+                    return;
+                }
+                if (key === 'd') {
+                    e.preventDefault();
+                    goManualNextImage();
+                    return;
+                }
+                if (key === 'q') {
+                    e.preventDefault();
+                    if (!canvasImageLoaded.value || !manualActiveImagePath.value) {
+                        appendLog('Load manual image first', 'warn');
+                        return;
+                    }
+                    manualSelectionMode.value = 'single';
+                    activeBox.value = null;
+                    redrawCanvas();
+                    appendLog('Single-target mode armed (Q): drag to select target', 'ok');
+                    return;
+                }
+                if (key === 'e') {
+                    e.preventDefault();
+                    runManualSegmentAll();
+                    return;
+                }
+                if (key === 'escape') {
+                    if (manualSelectionMode.value === 'single') {
+                        e.preventDefault();
+                        manualSelectionMode.value = 'pan';
+                        activeBox.value = null;
+                        redrawCanvas();
+                    }
+                }
                 return;
             }
-            if (key === 'd') {
-                e.preventDefault();
-                goManualNextImage();
+
+            if (activeTab.value === 'template' || activeTab.value === 'visual') {
+                if (key === 'q' || key === 'e') {
+                    e.preventDefault();
+                    if (!canvasImageLoaded.value) {
+                        appendLog('Load image first', 'warn');
+                        return;
+                    }
+                    canvasBoxDrawArmed.value = true;
+                    appendLog('Box draw armed: drag to select target', 'ok');
+                    return;
+                }
+                if (key === 'escape' && canvasBoxDrawArmed.value) {
+                    e.preventDefault();
+                    canvasBoxDrawArmed.value = false;
+                }
             }
         };
 
@@ -1562,9 +1675,32 @@ const app = createApp({
             });
         };
 
+        const startCanvasPan = (e) => {
+            if (!canvasWrapper.value) return false;
+            isPanningCanvas.value = true;
+            panStartPoint.value = {
+                x: e.clientX,
+                y: e.clientY,
+                left: canvasWrapper.value.scrollLeft,
+                top: canvasWrapper.value.scrollTop
+            };
+            mainCanvas.value.setPointerCapture(e.pointerId);
+            return true;
+        };
+
         const onCanvasDown = (e) => {
             canvasPasteArmed.value = true;
             if (!canvasImageLoaded.value) return;
+            if (activeTab.value === 'manual' && (manualImageLoading.value || manualSegBusy.value || manualSaveBusy.value)) return;
+            if (activeTab.value === 'manual') {
+                if (manualSelectionMode.value !== 'single') {
+                    startCanvasPan(e);
+                    return;
+                }
+            } else if ((activeTab.value === 'template' || activeTab.value === 'visual') && !canvasBoxDrawArmed.value) {
+                startCanvasPan(e);
+                return;
+            }
             isDrawing.value = true;
             startPoint.value = getPointerPos(e);
             activeBox.value = { ...startPoint.value, x2: startPoint.value.x, y2: startPoint.value.y };
@@ -1574,6 +1710,13 @@ const app = createApp({
         };
 
         const onCanvasMove = (e) => {
+            if (isPanningCanvas.value && canvasWrapper.value) {
+                const dx = e.clientX - panStartPoint.value.x;
+                const dy = e.clientY - panStartPoint.value.y;
+                canvasWrapper.value.scrollLeft = panStartPoint.value.left - dx;
+                canvasWrapper.value.scrollTop = panStartPoint.value.top - dy;
+                return;
+            }
             if (!isDrawing.value) return;
             const p = getPointerPos(e);
             activeBox.value = {
@@ -1586,6 +1729,10 @@ const app = createApp({
         };
 
         const onCanvasUp = (e) => {
+            if (isPanningCanvas.value) {
+                isPanningCanvas.value = false;
+                return;
+            }
             if (!isDrawing.value) return;
             isDrawing.value = false;
             redrawCanvas();
@@ -1596,8 +1743,15 @@ const app = createApp({
                 activeBox.value
             ) {
                 requestReferencePreview(false, true);
-            } else if (activeTab.value === 'manual' && activeBox.value) {
+            } else if (
+                activeTab.value === 'manual' &&
+                manualSelectionMode.value === 'single' &&
+                activeBox.value
+            ) {
+                manualSelectionMode.value = 'pan';
                 runManualSegmentation();
+            } else if (activeTab.value === 'template' || activeTab.value === 'visual') {
+                canvasBoxDrawArmed.value = false;
             }
         };
 
@@ -2066,7 +2220,7 @@ const app = createApp({
 
             try {
                 if (mode === 'manual') {
-                    await runManualSegmentation();
+                    await runManualSegmentAll();
                     return;
                 }
                 // Visual OneShot
@@ -2175,18 +2329,27 @@ const app = createApp({
         watch(activeTab, (newTab) => {
             activeBox.value = null; // Clear box on tab switch
             previewInstances.value = [];
-            if (newTab !== 'manual') manualReplaceIndex.value = -1;
+            if (newTab !== 'manual') {
+                manualReplaceIndex.value = -1;
+                manualSelectionMode.value = 'pan';
+                isPanningCanvas.value = false;
+            }
+            if (newTab !== 'template' && newTab !== 'visual') {
+                canvasBoxDrawArmed.value = false;
+            }
             // Clear box if switching to visual -> template or vice versa and source changed
             if (newTab === 'visual') {
                 selectedReference.value = ''; // Detach template ref
                 imageObj = null; canvasImageLoaded.value = false; redrawCanvas();
                 resetCanvasViewport();
+                canvasBoxDrawArmed.value = false;
                 if (singleImageUpload.value && singleImageUpload.value.files[0]) {
                     loadBlobIntoCanvas(singleImageUpload.value.files[0]);
                 }
             } else if (newTab === 'template') {
                 imageObj = null; canvasImageLoaded.value = false; redrawCanvas();
                 resetCanvasViewport();
+                canvasBoxDrawArmed.value = false;
                 if (selectedReference.value) {
                     selectReference(selectedReference.value, { toggle: false }); // Trigger reload
                 }
@@ -2227,15 +2390,15 @@ const app = createApp({
             buildExternalViewerUrl, getResultImagePath, openExternalViewer,
             startJobResultDrag,
             autoLogs, formatTimeShort, formatTimeCompact, formatJobTitle, formatJobTypeCompact, formatJobStatusCompact, getJobStatusBadgeClass,
-            mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
+            mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, canvasCursorClass, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
             activateCanvasPaste,
             handleCanvasPaste,
             isCanvasDragActive, handleCanvasDragEnter, handleCanvasDragOver, handleCanvasDragLeave, handleCanvasDrop,
             singleImageUpload, loadSingleVisualImage,
             previewInstances, previewBusy, requestReferencePreview,
-            manualImages, manualImageIndex, manualImageLoading, manualSegBusy, manualSaveBusy, manualAnnotations, manualReplaceIndex,
+            manualImages, manualImageIndex, manualImageLoading, manualSegBusy, manualSaveBusy, manualAnnotations, manualReplaceIndex, manualSelectionMode,
             manualActiveImageName, manualTotalImages, manualHasPrev, manualHasNext,
-            goManualPrevImage, goManualNextImage, runManualSegmentation, deleteManualAnnotation, prepareManualReplace,
+            goManualPrevImage, goManualNextImage, runManualSegmentation, runManualSegmentAll, deleteManualAnnotation, prepareManualReplace,
             canSubmit, submitTask
         };
     }

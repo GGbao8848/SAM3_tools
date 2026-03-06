@@ -137,6 +137,15 @@ class ManualVisualSegmentResponse(BaseModel):
     image_height: int = 0
 
 
+class ManualSegmentAllRequest(BaseModel):
+    image_path: str
+    conf: float = Field(default=0.25, ge=0.0, le=1.0)
+    half: bool = True
+    save_visualization: bool = False
+    prompt_label: str = "object"
+    output_dir: str | None = None
+
+
 class ManualAnnotationSaveRequest(BaseModel):
     image_path: str
     annotations: list[dict[str, Any]] = Field(default_factory=list)

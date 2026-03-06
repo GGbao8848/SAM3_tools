@@ -534,7 +534,7 @@
             @dragenter.prevent.stop="handleCanvasDragEnter" @dragover.prevent.stop="handleCanvasDragOver"
             @dragleave.stop="handleCanvasDragLeave" @drop.prevent.stop="handleCanvasDrop">
             <div class="min-w-full min-h-full flex items-center justify-center">
-              <canvas ref="mainCanvas" class="cursor-crosshair touch-none shrink-0" :style="canvasStyle"
+              <canvas ref="mainCanvas" class="touch-none shrink-0" :class="canvasCursorClass" :style="canvasStyle"
                 @wheel.stop.prevent="onCanvasWheel" @pointerdown="onCanvasDown" @pointermove="onCanvasMove"
                 @pointerup="onCanvasUp" @pointerleave="onCanvasUp">
               </canvas>
@@ -636,6 +636,11 @@
                 manualTotalImages }}</span>
               <span class="mx-1 text-slate-300">|</span>{{ manualActiveImageName || '-' }}
             </div>
+            <label class="inline-flex items-center gap-1 text-slate-600 border border-slate-200 bg-slate-50 rounded-md px-1.5 py-1">
+              <span>{{ t('manualQuickConf') }}</span>
+              <input type="number" v-model.number="config.conf" step="0.01" min="0" max="1"
+                class="w-14 px-1 py-0.5 rounded border border-slate-300 text-[10px] font-mono bg-white outline-none focus:border-primary-500">
+            </label>
             <button @click="goManualPrevImage"
               :disabled="!manualHasPrev || manualImageLoading || manualSegBusy || manualSaveBusy"
               class="px-1.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 text-slate-600 font-semibold cursor-pointer">
@@ -646,7 +651,11 @@
               class="px-1.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 text-slate-600 font-semibold cursor-pointer">
               D
             </button>
-            <span class="text-slate-500 hidden 2xl:inline">{{ t('manualDropHint') }}</span>
+            <span class="text-slate-500 hidden 2xl:inline">{{ t('manualShortcutHint') }}</span>
+            <span class="px-1.5 py-0.5 rounded border text-[10px] font-medium"
+              :class="manualSelectionMode === 'single' ? 'bg-primary-50 text-primary-700 border-primary-200' : 'bg-slate-50 text-slate-600 border-slate-200'">
+              {{ manualSelectionMode === 'single' ? t('manualSingleMode') : t('manualPanMode') }}
+            </span>
           </div>
 
           <div
@@ -685,10 +694,10 @@
           class="bg-cta-500 hover:bg-cta-600 disabled:bg-slate-200 disabled:text-slate-400 disabled:border-slate-300 text-white px-5 py-2 rounded-lg font-semibold text-[12px] shadow-sm transition-all flex items-center gap-2 cursor-pointer border border-transparent">
           <i data-lucide="play" class="w-4 h-4"></i> {{ t('run') }} {{ activeTabLabel }}
         </button>
-        <button v-else @click="runManualSegmentation"
-          :disabled="!canvasImageLoaded || !activeBox || manualImageLoading || manualSegBusy || manualSaveBusy"
+        <button v-else @click="runManualSegmentAll"
+          :disabled="!canvasImageLoaded || manualImageLoading || manualSegBusy || manualSaveBusy"
           class="bg-cta-500 hover:bg-cta-600 disabled:bg-slate-200 disabled:text-slate-400 disabled:border-slate-300 text-white px-5 py-2 rounded-lg font-semibold text-[12px] shadow-sm transition-all flex items-center gap-2 cursor-pointer border border-transparent">
-          <i data-lucide="play" class="w-4 h-4"></i> {{ manualSegBusy ? t('manualAutoSegmenting') : t('runCurrent') }}
+          <i data-lucide="play" class="w-4 h-4"></i> {{ manualSegBusy ? t('manualAutoSegmenting') : t('manualRunAll') }}
         </button>
       </div>
     </div>
@@ -906,7 +915,7 @@
   </main>
   </div>
 
-  <script src="/static/app.js?v=20260306d"></script>
+  <script src="/static/app.js?v=20260306e"></script>
   <script>
     // Initialize icons
     if (window.lucide && typeof window.lucide.createIcons === 'function') {

@@ -55,6 +55,7 @@ from backend.schemas import (
     ManualImageListResponse,
     ManualResultLoadRequest,
     ManualResultLoadResponse,
+    ManualSegmentAllRequest,
     ManualVisualSegmentRequest,
     ManualVisualSegmentResponse,
     ModelStatusResponse,
@@ -1931,7 +1932,83 @@ async def manual_visual_segment(
         save_visualization=bool(request.save_visualization),
     )
     try:
-        results = await asyncio.to_thread(api.predict_by_visual_example, source=source_path, bbox=prompt_bbox)
+        # Manual Q mode must segment only the boxed target, not similar objects across image.
+        results = await asyncio.to_thread(api.predict_by_bboxes, source=source_path, bboxes=prompt_bbox)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    raw_instances = _extract_instances_from_result(results[0] if results else None)
+    selected_instances = _select_preview_instances(
+        raw_instances,
+        prompt_bbox=prompt_bbox,
+        generation_scope="selected",
+        max_instances=1,
+    )
+    if not selected_instances and raw_instances:
+        selected_instances = sorted(raw_instances, key=lambda it: float(it.get("score") or 0.0), reverse=True)[:1]
+    seeded_instances = [{**inst, "label": default_label} for inst in selected_instances]
+    annotations = _sanitize_manual_annotations(seeded_instances, iw, ih, default_label=default_label)
+
+    xml_path, json_path = _write_manual_annotation_files(
+        current_user,
+        source_path=source_path,
+        output_dir=target_output_dir,
+        image_width=iw,
+        image_height=ih,
+        annotations=annotations,
+        meta={
+            "prompt_type": "manual_single_bbox",
+            "example_bbox_xyxy": prompt_bbox,
+            "conf": float(request.conf),
+        },
+    )
+
+    return ManualVisualSegmentResponse(
+        image_path=_relative_user_path(current_user, source_path),
+        image_name=source_path.name,
+        output_dir=_relative_user_path(current_user, target_output_dir),
+        example_bbox_xyxy=prompt_bbox,
+        num_instances=len(annotations),
+        xml_path=_relative_user_path(current_user, xml_path),
+        json_path=_relative_user_path(current_user, json_path),
+        annotations=annotations,
+        image_width=int(iw),
+        image_height=int(ih),
+    )
+
+
+@app.post("/api/manual/segment-all", response_model=ManualAnnotationSaveResponse)
+async def manual_segment_all(
+    request: ManualSegmentAllRequest,
+    current_user: str = Depends(get_current_user),
+) -> ManualAnnotationSaveResponse:
+    model_path = DEFAULT_MODEL_PATH
+    if not model_path.exists():
+        raise HTTPException(status_code=500, detail=f"Model not found: {model_path}. Put model at models/sam3.pt")
+
+    source_path = _resolve_user_path(current_user, request.image_path, must_exist=True, expect_dir=False)
+    if source_path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"Unsupported image extension: {source_path.suffix.lower()}")
+
+    image_bgr = await asyncio.to_thread(cv2.imread, str(source_path))
+    if image_bgr is None:
+        raise HTTPException(status_code=400, detail=f"Failed to read image: {source_path}")
+    ih, iw = image_bgr.shape[:2]
+    if iw <= 1 or ih <= 1:
+        raise HTTPException(status_code=400, detail="Invalid source image size")
+
+    target_output_dir = _resolve_manual_output_dir(current_user, request.output_dir)
+    default_label = str(request.prompt_label or "object").strip() or "object"
+
+    api = SAM3SegmentationAPI(
+        model_path=model_path,
+        output_dir=target_output_dir,
+        conf=float(request.conf),
+        half=bool(request.half),
+        save_visualization=bool(request.save_visualization),
+    )
+    try:
+        results = await asyncio.to_thread(api.predict, source=source_path)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -1947,17 +2024,16 @@ async def manual_visual_segment(
         image_height=ih,
         annotations=annotations,
         meta={
-            "prompt_type": "manual_visual_bbox",
-            "example_bbox_xyxy": prompt_bbox,
+            "prompt_type": "manual_segment_all",
+            "edited": True,
             "conf": float(request.conf),
         },
     )
 
-    return ManualVisualSegmentResponse(
+    return ManualAnnotationSaveResponse(
         image_path=_relative_user_path(current_user, source_path),
         image_name=source_path.name,
         output_dir=_relative_user_path(current_user, target_output_dir),
-        example_bbox_xyxy=prompt_bbox,
         num_instances=len(annotations),
         xml_path=_relative_user_path(current_user, xml_path),
         json_path=_relative_user_path(current_user, json_path),
