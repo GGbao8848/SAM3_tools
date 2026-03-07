@@ -135,6 +135,11 @@ const i18nStrings = {
         manualReplaceHint: '已选择替换目标，框选后将替换该实例',
         manualDatasetHint: '手动标注仅使用首个已选数据集',
         manualDropHint: '可将任务历史结果拖拽到画布继续编辑',
+        manualImport: '导入清洗',
+        manualImportAll: '导入全部',
+        manualImporting: '导入中...',
+        manualImportHint: '导入到 Manual Annotate 做补漏/删误标',
+        manualImportAllHint: '将该任务全部结果导入 Manual Annotate 清洗',
         // Text mode
         textPromptLabel: '文本提示词（逗号分隔）',
         textPromptPlaceholder: 'person, helmet, car',
@@ -235,6 +240,11 @@ const i18nStrings = {
         manualReplaceHint: 'Replace target selected, draw a box to update it',
         manualDatasetHint: 'Manual mode uses the first selected dataset only',
         manualDropHint: 'Drag completed result to canvas for editing',
+        manualImport: 'Import',
+        manualImportAll: 'Import All',
+        manualImporting: 'Importing...',
+        manualImportHint: 'Import to Manual Annotate for cleanup',
+        manualImportAllHint: 'Import all job results into Manual Annotate for cleanup',
         // Text mode
         textPromptLabel: 'Text Prompts (Comma Separated)',
         textPromptPlaceholder: 'person, helmet, car',
@@ -1457,14 +1467,8 @@ const app = createApp({
         };
 
         const startJobResultDrag = (e, res, job) => {
-            const imagePath = String(res?.image_path || '').trim();
-            if (!imagePath || !e?.dataTransfer) return;
-            const payload = {
-                image_path: imagePath,
-                image_name: String(res?.image_name || inferFilenameFromPath(imagePath)),
-                json_path: String(res?.json_path || '').trim(),
-                output_dir: String(job?.output_dir || '').trim()
-            };
+            const payload = buildJobResultImportPayload(res, job);
+            if (!payload || !e?.dataTransfer) return;
             const text = JSON.stringify(payload);
             try {
                 e.dataTransfer.setData('application/x-sam3-job-result', text);
@@ -1472,6 +1476,122 @@ const app = createApp({
                 e.dataTransfer.effectAllowed = 'copy';
             } catch (err) {
                 // ignore drag payload failures
+            }
+        };
+
+        const buildJobResultImportPayload = (res, job) => {
+            const imagePath = String(res?.image_path || '').trim();
+            if (!imagePath) return null;
+            return {
+                image_path: imagePath,
+                image_name: String(res?.image_name || inferFilenameFromPath(imagePath)),
+                json_path: String(res?.json_path || '').trim(),
+                output_dir: String(job?.output_dir || res?.output_dir || '').trim()
+            };
+        };
+
+        const canImportResultToManual = (res, job) => !!buildJobResultImportPayload(res, job);
+
+        const importHistoryResultToManual = async (res, job) => {
+            const payload = buildJobResultImportPayload(res, job);
+            if (!payload) {
+                appendLog('Result has no image path, cannot import to manual mode', 'warn');
+                return;
+            }
+            await importJobResultToManual(payload);
+        };
+
+        const buildAllJobResultImportPayloads = (job) => {
+            const rows = Array.isArray(job?.results) ? job.results : [];
+            const payloads = [];
+            const seen = new Set();
+            for (const row of rows) {
+                const payload = buildJobResultImportPayload(row, job);
+                if (!payload) continue;
+                const key = String(payload.image_path || '').trim();
+                if (!key || seen.has(key)) continue;
+                seen.add(key);
+                payloads.push(payload);
+            }
+            return payloads;
+        };
+
+        const canImportAllJobResultsToManual = (job) => buildAllJobResultImportPayloads(job).length > 0;
+
+        const importAllJobResultsToManual = async (job) => {
+            if (manualImportingFromDrop.value) return;
+            const payloads = buildAllJobResultImportPayloads(job);
+            if (!payloads.length) {
+                appendLog('No importable results in current job', 'warn');
+                return;
+            }
+            manualImportingFromDrop.value = true;
+            try {
+                if (activeTab.value !== 'manual') {
+                    activeTab.value = 'manual';
+                    await nextTick();
+                }
+
+                let resolvedOutputDir = String(manualOutputDir.value || '').trim();
+                const importedCache = {};
+                const importedImages = [];
+                const defaultLabel = String(config.value.prompt_label || 'object');
+
+                for (const payload of payloads) {
+                    const requestOutputDir = String(payload.output_dir || resolvedOutputDir || '').trim();
+                    const req = {
+                        image_path: payload.image_path,
+                        json_path: String(payload.json_path || '').trim() || null,
+                        output_dir: requestOutputDir || null,
+                        prompt_label: defaultLabel
+                    };
+                    try {
+                        const res = await fetchJson('/api/manual/load-result', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(req)
+                        });
+                        const imagePath = String(res.image_path || payload.image_path || '').trim();
+                        if (!imagePath) continue;
+                        const imageName = String(payload.image_name || inferFilenameFromPath(imagePath));
+                        importedImages.push({ path: imagePath, filename: imageName });
+                        importedCache[imagePath] = normalizeManualAnnotationList(res.annotations || []);
+                        const outputDir = String(res.output_dir || requestOutputDir || '').trim();
+                        if (outputDir) resolvedOutputDir = outputDir;
+                    } catch (err) {
+                        const displayName = String(payload.image_name || inferFilenameFromPath(payload.image_path) || payload.image_path);
+                        appendLog(`Import skipped: ${displayName} (${err.message})`, 'warn');
+                    }
+                }
+
+                if (!importedImages.length) {
+                    appendLog('Import all failed: no usable result annotations', 'err');
+                    return;
+                }
+
+                const orderedImages = [];
+                const seen = new Set();
+                for (const item of importedImages) {
+                    const key = String(item?.path || '').trim();
+                    if (!key || seen.has(key)) continue;
+                    seen.add(key);
+                    orderedImages.push(item);
+                }
+                manualImages.value = orderedImages;
+                manualAnnotationCache.value = {
+                    ...manualAnnotationCache.value,
+                    ...importedCache
+                };
+                if (resolvedOutputDir) manualOutputDir.value = resolvedOutputDir;
+
+                const first = orderedImages[0];
+                const loaded = await loadManualImageByPath(first.path, first.filename || '');
+                if (loaded) {
+                    applyManualAnnotations(importedCache[first.path] || [], first.path, { updateCache: false });
+                }
+                appendLog(`Manual imported ${orderedImages.length}/${payloads.length} image result(s)`, 'ok');
+            } finally {
+                manualImportingFromDrop.value = false;
             }
         };
 
@@ -2632,7 +2752,7 @@ const app = createApp({
             selectedJobIds, selectedJobCount, showJobCheckboxes, isBatchDeleting, allSelectableSelected, isJobSelected, toggleJobSelection, toggleSelectAllJobs, batchDeleteSelectedJobs,
             modelStatus, modelStatusText, modelStatusPillClass, modelStatusDotClass, modelStatusTitle,
             buildExternalViewerUrl, getResultImagePath, openExternalViewer,
-            startJobResultDrag,
+            startJobResultDrag, importHistoryResultToManual, canImportResultToManual, importAllJobResultsToManual, canImportAllJobResultsToManual, manualImportingFromDrop,
             autoLogs, formatTimeShort, formatTimeCompact, formatJobTitle, formatJobTypeCompact, formatJobStatusCompact, getJobStatusBadgeClass,
             mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, canvasCursorClass, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
             activateCanvasPaste,
