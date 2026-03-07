@@ -343,6 +343,14 @@ const app = createApp({
         const isDatasetsOpen = ref(true);
         const isReferenceOpen = ref(true);
         const isPatchOpen = ref(true);
+        const datasetPanelRef = ref(null);
+        const referencePanelRef = ref(null);
+        const patchPanelRef = ref(null);
+        const sidebarSectionWeights = ref({
+            dataset: 1,
+            reference: 1,
+            template: 1
+        });
 
         const config = ref({
             conf: 0.4,
@@ -461,6 +469,7 @@ const app = createApp({
         // Internal state for canvas drawing
         let imageObj = null;
         let canvasScale = { x: 1, y: 1 };
+        let sidebarResizeState = null;
         const isDrawing = ref(false);
         const isPanningCanvas = ref(false);
         const panStartPoint = ref({ x: 0, y: 0, left: 0, top: 0 });
@@ -471,8 +480,104 @@ const app = createApp({
         const CANVAS_ZOOM_MIN = 0.02;
         const CANVAS_ZOOM_MAX = 6;
         const CANVAS_ZOOM_STEP = 1.1;
+        const SIDEBAR_MIN_SECTION_HEIGHT = 112;
 
         const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+
+        const getSidebarSectionOpen = (key) => {
+            if (key === 'dataset') return !!isDatasetsOpen.value;
+            if (key === 'reference') return !!isReferenceOpen.value;
+            if (key === 'template') return !!isPatchOpen.value;
+            return false;
+        };
+
+        const getSidebarSectionPanel = (key) => {
+            if (key === 'dataset') return datasetPanelRef.value;
+            if (key === 'reference') return referencePanelRef.value;
+            if (key === 'template') return patchPanelRef.value;
+            return null;
+        };
+
+        const getSidebarSectionWeight = (key) => Math.max(0.05, Number(sidebarSectionWeights.value?.[key]) || 1);
+
+        const getSidebarSectionStyle = (key) => {
+            if (!getSidebarSectionOpen(key)) return {};
+            return {
+                flex: `${getSidebarSectionWeight(key)} 1 0%`
+            };
+        };
+
+        const stopSidebarResize = () => {
+            if (!sidebarResizeState) return;
+            sidebarResizeState = null;
+            window.removeEventListener('pointermove', handleSidebarResizeMove);
+            window.removeEventListener('pointerup', stopSidebarResize);
+            document.body.style.cursor = '';
+            document.body.style.userSelect = '';
+        };
+
+        const handleSidebarResizeMove = (e) => {
+            if (!sidebarResizeState) return;
+            const deltaY = Number(e?.clientY || 0) - sidebarResizeState.startY;
+            const combinedHeight = Math.max(1, sidebarResizeState.startUpperHeight + sidebarResizeState.startLowerHeight);
+            const minSection = Math.min(SIDEBAR_MIN_SECTION_HEIGHT, Math.max(52, Math.floor((combinedHeight - 16) / 2)));
+            const nextUpperHeight = clamp(
+                sidebarResizeState.startUpperHeight + deltaY,
+                minSection,
+                combinedHeight - minSection
+            );
+            const nextLowerHeight = combinedHeight - nextUpperHeight;
+            const upperWeight = sidebarResizeState.combinedWeight * (nextUpperHeight / combinedHeight);
+            const lowerWeight = sidebarResizeState.combinedWeight * (nextLowerHeight / combinedHeight);
+
+            sidebarSectionWeights.value = {
+                ...sidebarSectionWeights.value,
+                [sidebarResizeState.upperKey]: upperWeight,
+                [sidebarResizeState.lowerKey]: lowerWeight
+            };
+        };
+
+        const startSidebarResize = (upperKey, lowerKey, e) => {
+            if (!getSidebarSectionOpen(upperKey) || !getSidebarSectionOpen(lowerKey)) return;
+            const upperPanel = getSidebarSectionPanel(upperKey);
+            const lowerPanel = getSidebarSectionPanel(lowerKey);
+            if (!upperPanel || !lowerPanel) return;
+
+            const upperRect = upperPanel.getBoundingClientRect();
+            const lowerRect = lowerPanel.getBoundingClientRect();
+            const combinedWeight = getSidebarSectionWeight(upperKey) + getSidebarSectionWeight(lowerKey);
+
+            sidebarResizeState = {
+                upperKey,
+                lowerKey,
+                startY: Number(e?.clientY || 0),
+                startUpperHeight: upperRect.height,
+                startLowerHeight: lowerRect.height,
+                combinedWeight
+            };
+
+            window.addEventListener('pointermove', handleSidebarResizeMove);
+            window.addEventListener('pointerup', stopSidebarResize);
+            document.body.style.cursor = 'row-resize';
+            document.body.style.userSelect = 'none';
+
+            if (e?.preventDefault) e.preventDefault();
+        };
+
+        const toggleSidebarSection = (key) => {
+            stopSidebarResize();
+            if (key === 'dataset') {
+                isDatasetsOpen.value = !isDatasetsOpen.value;
+                return;
+            }
+            if (key === 'reference') {
+                isReferenceOpen.value = !isReferenceOpen.value;
+                return;
+            }
+            if (key === 'template') {
+                isPatchOpen.value = !isPatchOpen.value;
+            }
+        };
 
         // Computed properties
         const activeTabLabel = computed(() => tabs.find(t => t.id === activeTab.value)?.label || '');
@@ -2908,6 +3013,7 @@ const app = createApp({
             }, 1000));
 
             onUnmounted(() => {
+                stopSidebarResize();
                 observer.disconnect();
                 window.removeEventListener('paste', handleGlobalPaste);
                 window.removeEventListener('pointerdown', handleGlobalPointerDown, true);
@@ -3333,7 +3439,9 @@ const app = createApp({
             locale, t, toggleLocale,
             advSettingsOpen,
             isDatasetsOpen, isReferenceOpen, isPatchOpen,
+            datasetPanelRef, referencePanelRef, patchPanelRef,
             datasetUploadInput, referenceUploadInput, patchUploadInput, sidebarDropTarget,
+            getSidebarSectionStyle, startSidebarResize, toggleSidebarSection,
             canvasPreviewKind, canvasPreviewPath,
             authUsername, loggedInUser, saveAuth,
             tabs, activeTab, activeTabLabel,

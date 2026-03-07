@@ -324,15 +324,17 @@
 
       <!-- Left Sidebar: Assets Manager -->
       <aside
-        class="col-span-12 2xl:col-span-2 xl:col-span-2 lg:col-span-3 flex flex-col gap-1 overflow-hidden h-full min-h-0">
+        class="col-span-12 2xl:col-span-2 xl:col-span-2 lg:col-span-3 flex flex-col gap-0 overflow-hidden h-full min-h-0">
 
         <!-- Datasets -->
         <div
+          ref="datasetPanelRef"
           class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col transition-all overflow-hidden min-h-0"
-          :class="isDatasetsOpen ? 'flex-1 min-h-[156px]' : 'shrink-0'">
+          :class="isDatasetsOpen ? 'basis-0 min-h-[112px]' : 'shrink-0'"
+          :style="getSidebarSectionStyle('dataset')">
           <div
             class="px-2.5 py-1.5 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
-            :class="isDatasetsOpen ? 'border-slate-100' : ''" @click="isDatasetsOpen = !isDatasetsOpen">
+            :class="isDatasetsOpen ? 'border-slate-100' : ''" @click="toggleSidebarSection('dataset')">
             <div class="min-w-0 flex items-center gap-1.5">
               <h2 class="font-mono font-semibold text-[12px] flex items-center gap-1.5 select-none min-w-0">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -445,13 +447,22 @@
           </div>
         </div>
 
+        <div v-if="isDatasetsOpen && isReferenceOpen" class="px-1 py-0.5 shrink-0">
+          <button type="button" @pointerdown.prevent="startSidebarResize('dataset', 'reference', $event)"
+            class="group w-full h-2 flex items-center justify-center cursor-row-resize">
+            <span class="block h-1 w-full rounded-full bg-slate-200/80 transition-colors group-hover:bg-primary-300"></span>
+          </button>
+        </div>
+
         <!-- Reference Images (Visual Prompt) -->
         <div
+          ref="referencePanelRef"
           class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col transition-all overflow-hidden"
-          :class="isReferenceOpen ? (referenceAssets.length ? 'h-[162px]' : 'h-[108px]') : 'shrink-0'">
+          :class="isReferenceOpen ? 'basis-0 min-h-[112px]' : 'shrink-0'"
+          :style="getSidebarSectionStyle('reference')">
             <div
               class="px-2.5 py-1.5 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
-              :class="isReferenceOpen ? 'border-slate-100' : ''" @click="isReferenceOpen = !isReferenceOpen">
+              :class="isReferenceOpen ? 'border-slate-100' : ''" @click="toggleSidebarSection('reference')">
               <div class="min-w-0 flex items-center gap-1.5">
               <h2 class="font-mono font-semibold text-[13px] flex items-center gap-1.5 select-none">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -510,13 +521,22 @@
             </div>
         </div>
 
+        <div v-if="isReferenceOpen && isPatchOpen" class="px-1 py-0.5 shrink-0">
+          <button type="button" @pointerdown.prevent="startSidebarResize('reference', 'template', $event)"
+            class="group w-full h-2 flex items-center justify-center cursor-row-resize">
+            <span class="block h-1 w-full rounded-full bg-slate-200/80 transition-colors group-hover:bg-primary-300"></span>
+          </button>
+        </div>
+
         <!-- Template Patches (Crops) -->
         <div
+          ref="patchPanelRef"
           class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col transition-all overflow-hidden"
-          :class="isPatchOpen ? (templateAssets.length ? 'h-[162px]' : 'h-[108px]') : 'shrink-0'">
+          :class="isPatchOpen ? 'basis-0 min-h-[112px]' : 'shrink-0'"
+          :style="getSidebarSectionStyle('template')">
             <div
               class="px-2.5 py-1.5 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
-              :class="isPatchOpen ? 'border-slate-100' : ''" @click="isPatchOpen = !isPatchOpen">
+              :class="isPatchOpen ? 'border-slate-100' : ''" @click="toggleSidebarSection('template')">
               <div class="min-w-0 flex items-center gap-1.5">
               <h2 class="font-mono font-semibold text-[13px] flex items-center gap-1.5 select-none">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -1067,7 +1087,7 @@
   </main>
   </div>
 
-  <script src="/static/app.js?v=20260307d"></script>
+  <script src="/static/app.js?v=20260307e"></script>
   <script>
     // Initialize icons
     if (window.lucide && typeof window.lucide.createIcons === 'function') {
