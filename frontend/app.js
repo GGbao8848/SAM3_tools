@@ -385,6 +385,8 @@ const app = createApp({
         const manualAnnotationCache = ref({});
         const manualImageLoadSeq = ref(0);
         const manualImportingFromDrop = ref(false);
+        const templatePreviewInstances = ref([]);
+        const templatePreviewCache = ref({});
 
         // Internal state for canvas drawing
         let imageObj = null;
@@ -706,6 +708,8 @@ const app = createApp({
                     selectedReference.value = '';
                     canvasImageLoaded.value = false;
                     activeBox.value = null;
+                    templatePreviewInstances.value = [];
+                    previewInstances.value = [];
                     canvasZoom.value = 1;
                 }
                 selectedTemplates.value = selectedTemplates.value.filter(p => templateAssets.value.some(x => x.path === p));
@@ -747,6 +751,7 @@ const app = createApp({
                 selectedReference.value = '';
                 canvasImageLoaded.value = false;
                 activeBox.value = null;
+                templatePreviewInstances.value = [];
                 previewInstances.value = [];
                 canvasZoom.value = 1;
                 redrawCanvas();
@@ -755,7 +760,8 @@ const app = createApp({
             activeTab.value = 'template';
             selectedReference.value = path;
             activeBox.value = null;
-            previewInstances.value = [];
+            const cached = templatePreviewCache.value[path] || [];
+            applyTemplatePreviewInstances(cached, path, { updateCache: false });
             try {
                 const baseDir = selectedDatasets.value[0] || '';
                 let url = `/api/files/image?path=${encodeURIComponent(path)}`;
@@ -865,20 +871,21 @@ const app = createApp({
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload)
                 });
-                previewInstances.value = Array.isArray(res.instances) ? res.instances : [];
+                const incoming = normalizeTemplateInstanceList(res.instances || []);
+                const merged = mergeTemplatePreviewInstances(incoming, selectedReference.value);
                 if (saveToPatchAssets) {
                     const saved = Array.isArray(res.saved_patch_assets) ? res.saved_patch_assets : [];
                     if (saved.length) {
-                        const merged = [...selectedTemplates.value];
+                        const mergedTemplates = [...selectedTemplates.value];
                         for (const p of saved) {
-                            if (p && !merged.includes(p)) merged.push(p);
+                            if (p && !mergedTemplates.includes(p)) mergedTemplates.push(p);
                         }
-                        selectedTemplates.value = merged;
+                        selectedTemplates.value = mergedTemplates;
                     }
                     await refreshStorage();
                     if (!silent) appendLog(`Saved ${saved.length} patch asset(s)`, saved.length ? 'ok' : 'warn');
                 } else {
-                    if (!silent) appendLog(`Preview ready: ${previewInstances.value.length} instance(s)`, 'ok');
+                    if (!silent) appendLog(`Preview ready: +${incoming.length}, total ${merged.length}`, 'ok');
                 }
                 redrawCanvas();
                 return res;
@@ -944,6 +951,100 @@ const app = createApp({
             } catch (err) {
                 appendLog(err.message, 'err');
             }
+        };
+
+        const normalizeTemplateInstanceList = (items) => {
+            if (!Array.isArray(items)) return [];
+            const normalized = [];
+            for (const raw of items) {
+                if (!raw || typeof raw !== 'object') continue;
+                const bboxRaw = Array.isArray(raw.bbox_xyxy) ? raw.bbox_xyxy : [];
+                if (bboxRaw.length < 4) continue;
+                const bbox = bboxRaw.slice(0, 4).map(v => Number(v || 0));
+                if ((bbox[2] - bbox[0]) < 1 || (bbox[3] - bbox[1]) < 1) continue;
+                const seg = Array.isArray(raw.segmentation)
+                    ? raw.segmentation
+                        .filter(pt => Array.isArray(pt) && pt.length >= 2)
+                        .map(pt => [Number(pt[0] || 0), Number(pt[1] || 0)])
+                    : [];
+                const scoreNum = Number(raw.score);
+                normalized.push({
+                    id: normalized.length,
+                    score: Number.isFinite(scoreNum) ? scoreNum : null,
+                    bbox_xyxy: bbox,
+                    segmentation: seg
+                });
+            }
+            return normalized;
+        };
+
+        const cloneTemplateInstances = (items) => normalizeTemplateInstanceList(items).map((inst, idx) => ({
+            id: idx,
+            score: inst.score,
+            bbox_xyxy: [...inst.bbox_xyxy],
+            segmentation: Array.isArray(inst.segmentation) ? inst.segmentation.map(pt => [pt[0], pt[1]]) : []
+        }));
+
+        const templateBoxIou = (a, b) => {
+            if (!Array.isArray(a) || !Array.isArray(b) || a.length < 4 || b.length < 4) return 0;
+            const x1 = Math.max(Number(a[0] || 0), Number(b[0] || 0));
+            const y1 = Math.max(Number(a[1] || 0), Number(b[1] || 0));
+            const x2 = Math.min(Number(a[2] || 0), Number(b[2] || 0));
+            const y2 = Math.min(Number(a[3] || 0), Number(b[3] || 0));
+            const iw = Math.max(0, x2 - x1);
+            const ih = Math.max(0, y2 - y1);
+            const inter = iw * ih;
+            if (inter <= 0) return 0;
+            const areaA = Math.max(0, Number(a[2] || 0) - Number(a[0] || 0)) * Math.max(0, Number(a[3] || 0) - Number(a[1] || 0));
+            const areaB = Math.max(0, Number(b[2] || 0) - Number(b[0] || 0)) * Math.max(0, Number(b[3] || 0) - Number(b[1] || 0));
+            const union = areaA + areaB - inter;
+            return union > 0 ? inter / union : 0;
+        };
+
+        const applyTemplatePreviewInstances = (items, referencePath, options = {}) => {
+            const normalized = normalizeTemplateInstanceList(items);
+            templatePreviewInstances.value = normalized;
+            const path = String(referencePath || selectedReference.value || '');
+            if (options.updateCache !== false && path) {
+                templatePreviewCache.value = {
+                    ...templatePreviewCache.value,
+                    [path]: normalized
+                };
+            }
+            if (activeTab.value === 'template') {
+                previewInstances.value = cloneTemplateInstances(normalized);
+                redrawCanvas();
+            }
+            return normalized;
+        };
+
+        const mergeTemplatePreviewInstances = (items, referencePath) => {
+            const incoming = normalizeTemplateInstanceList(items);
+            if (!incoming.length) return templatePreviewInstances.value;
+
+            const merged = normalizeTemplateInstanceList(templatePreviewInstances.value);
+            for (const cand of incoming) {
+                let duplicateIdx = -1;
+                for (let i = 0; i < merged.length; i++) {
+                    if (templateBoxIou(cand.bbox_xyxy, merged[i].bbox_xyxy) >= 0.92) {
+                        duplicateIdx = i;
+                        break;
+                    }
+                }
+                if (duplicateIdx >= 0) merged.splice(duplicateIdx, 1, cand);
+                else merged.push(cand);
+            }
+            return applyTemplatePreviewInstances(merged, referencePath, { updateCache: true });
+        };
+
+        const deleteTemplatePreviewAnnotation = (idx) => {
+            if (previewBusy.value) return;
+            if (activeTab.value !== 'template') return;
+            if (!Number.isInteger(idx) || idx < 0 || idx >= templatePreviewInstances.value.length) return;
+            const next = normalizeTemplateInstanceList(templatePreviewInstances.value);
+            next.splice(idx, 1);
+            applyTemplatePreviewInstances(next, selectedReference.value, { updateCache: true });
+            appendLog(`Template result deleted: #${idx + 1}`, 'ok');
         };
 
         const normalizeManualAnnotationList = (items, fallbackLabel = '') => {
@@ -1176,9 +1277,7 @@ const app = createApp({
                     merged = [...existing];
                     merged.splice(replaceIdx, 1, ...incoming);
                 } else {
-                    // Q single-target mode should keep only the boxed target by default.
-                    // Avoid appending onto historical/all-image annotations, which looks like "segment similar".
-                    merged = [...incoming];
+                    merged = [...existing, ...incoming];
                 }
                 applyManualAnnotations(merged, targetPath, { updateCache: true });
                 const saved = await saveManualAnnotations(merged, { silent: true });
@@ -1191,7 +1290,7 @@ const app = createApp({
                     manualReplaceIndex.value = -1;
                     appendLog(`Manual replaced: #${replaceIdx + 1} -> +${incoming.length}, total ${merged.length}`, 'ok');
                 } else {
-                    appendLog(`Manual single segmented: ${merged.length}`, 'ok');
+                    appendLog(`Manual segmented: +${incoming.length}, total ${merged.length}`, 'ok');
                 }
                 activeBox.value = null;
                 redrawCanvas();
@@ -1715,7 +1814,9 @@ const app = createApp({
             isDrawing.value = true;
             startPoint.value = getPointerPos(e);
             activeBox.value = { ...startPoint.value, x2: startPoint.value.x, y2: startPoint.value.y };
-            previewInstances.value = [];
+            if (activeTab.value === 'visual') {
+                previewInstances.value = [];
+            }
             mainCanvas.value.setPointerCapture(e.pointerId);
             redrawCanvas();
         };
@@ -1769,7 +1870,9 @@ const app = createApp({
 
         const clearBox = () => {
             activeBox.value = null;
-            previewInstances.value = [];
+            if (activeTab.value === 'visual') {
+                previewInstances.value = [];
+            }
             redrawCanvas();
         };
 
@@ -2407,7 +2510,7 @@ const app = createApp({
             handleCanvasPaste,
             isCanvasDragActive, handleCanvasDragEnter, handleCanvasDragOver, handleCanvasDragLeave, handleCanvasDrop,
             singleImageUpload, loadSingleVisualImage,
-            previewInstances, previewBusy, requestReferencePreview,
+            previewInstances, previewBusy, requestReferencePreview, templatePreviewInstances, deleteTemplatePreviewAnnotation,
             manualImages, manualImageIndex, manualImageLoading, manualSegBusy, manualSaveBusy, manualAnnotations, manualReplaceIndex, manualSelectionMode,
             manualActiveImageName, manualTotalImages, manualHasPrev, manualHasNext,
             goManualPrevImage, goManualNextImage, runManualSegmentation, runManualSegmentAll, deleteManualAnnotation, prepareManualReplace,
