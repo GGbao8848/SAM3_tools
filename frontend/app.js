@@ -377,6 +377,7 @@ const app = createApp({
         const manualReplaceIndex = ref(-1);
         const manualSelectionMode = ref('pan'); // pan | single
         const canvasBoxDrawArmed = ref(false); // template/visual: draw only when armed
+        const canvasBoxDrawScope = ref('selected'); // selected | all
         const manualDatasetDir = ref('');
         const manualActiveImagePath = ref('');
         const manualActiveImageName = ref('');
@@ -838,7 +839,7 @@ const app = createApp({
             return [x1, y1, x2, y2];
         };
 
-        const requestReferencePreview = async (saveToPatchAssets = false, silent = false) => {
+        const requestReferencePreview = async (saveToPatchAssets = false, silent = false, generationScopeOverride = null) => {
             if (previewBusy.value) return null;
             if (activeTab.value !== 'template') return null;
             if (!selectedReference.value) return null;
@@ -852,7 +853,9 @@ const app = createApp({
                     example_bbox: bbox,
                     conf: Number(config.value.conf || 0.25),
                     half: true,
-                    generation_scope: config.value.auto_similar_examples ? 'all' : 'selected',
+                    generation_scope: generationScopeOverride === 'all' || generationScopeOverride === 'selected'
+                        ? generationScopeOverride
+                        : (config.value.auto_similar_examples ? 'all' : 'selected'),
                     save_to_patch_assets: !!saveToPatchAssets,
                     patch_prefix: String(config.value.example_patch_prefix || 'patch'),
                     max_instances: 128
@@ -1173,7 +1176,9 @@ const app = createApp({
                     merged = [...existing];
                     merged.splice(replaceIdx, 1, ...incoming);
                 } else {
-                    merged = [...existing, ...incoming];
+                    // Q single-target mode should keep only the boxed target by default.
+                    // Avoid appending onto historical/all-image annotations, which looks like "segment similar".
+                    merged = [...incoming];
                 }
                 applyManualAnnotations(merged, targetPath, { updateCache: true });
                 const saved = await saveManualAnnotations(merged, { silent: true });
@@ -1186,7 +1191,7 @@ const app = createApp({
                     manualReplaceIndex.value = -1;
                     appendLog(`Manual replaced: #${replaceIdx + 1} -> +${incoming.length}, total ${merged.length}`, 'ok');
                 } else {
-                    appendLog(`Manual segmented: +${incoming.length}, total ${merged.length}`, 'ok');
+                    appendLog(`Manual single segmented: ${merged.length}`, 'ok');
                 }
                 activeBox.value = null;
                 redrawCanvas();
@@ -1475,8 +1480,14 @@ const app = createApp({
                         appendLog('Load image first', 'warn');
                         return;
                     }
+                    canvasBoxDrawScope.value = key === 'q' ? 'selected' : 'all';
                     canvasBoxDrawArmed.value = true;
-                    appendLog('Box draw armed: drag to select target', 'ok');
+                    appendLog(
+                        key === 'q'
+                            ? 'Box draw armed (Q single): drag to select target'
+                            : 'Box draw armed (E all): drag to select target',
+                        'ok'
+                    );
                     return;
                 }
                 if (key === 'escape' && canvasBoxDrawArmed.value) {
@@ -1742,7 +1753,8 @@ const app = createApp({
                 selectedReference.value &&
                 activeBox.value
             ) {
-                requestReferencePreview(false, true);
+                requestReferencePreview(false, true, canvasBoxDrawScope.value);
+                canvasBoxDrawArmed.value = false;
             } else if (
                 activeTab.value === 'manual' &&
                 manualSelectionMode.value === 'single' &&

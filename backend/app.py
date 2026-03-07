@@ -1948,6 +1948,7 @@ async def manual_visual_segment(
         selected_instances = sorted(raw_instances, key=lambda it: float(it.get("score") or 0.0), reverse=True)[:1]
     seeded_instances = [{**inst, "label": default_label} for inst in selected_instances]
     annotations = _sanitize_manual_annotations(seeded_instances, iw, ih, default_label=default_label)
+    annotations = annotations[:1]
 
     xml_path, json_path = _write_manual_annotation_files(
         current_user,
