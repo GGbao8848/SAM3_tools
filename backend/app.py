@@ -1049,6 +1049,79 @@ def _sanitize_manual_annotations(
     return cleaned
 
 
+def _parse_score_from_description(text: Any) -> float | None:
+    if not isinstance(text, str):
+        return None
+    match = re.search(r"score\s*[:=]\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", text)
+    if not match:
+        return None
+    try:
+        return float(match.group(1))
+    except Exception:
+        return None
+
+
+def _labelme_shapes_to_annotations(shapes: Any) -> list[dict[str, Any]]:
+    if not isinstance(shapes, list):
+        return []
+    annotations: list[dict[str, Any]] = []
+    for idx, shape in enumerate(shapes):
+        if not isinstance(shape, dict):
+            continue
+        raw_points = shape.get("points")
+        if not isinstance(raw_points, list):
+            continue
+        points: list[list[float]] = []
+        for pt in raw_points:
+            if not isinstance(pt, (list, tuple)) or len(pt) < 2:
+                continue
+            try:
+                points.append([float(pt[0]), float(pt[1])])
+            except Exception:
+                continue
+        if len(points) < 2:
+            continue
+
+        shape_type = str(shape.get("shape_type") or "").strip().lower()
+        segmentation: list[list[float]] = []
+        if shape_type == "polygon" and len(points) >= 3:
+            segmentation = points
+        elif shape_type not in {"rectangle", "polygon"} and len(points) >= 3:
+            # Gracefully accept other labelme shape types by preserving polygon-like points.
+            segmentation = points
+
+        if segmentation:
+            xs = [pt[0] for pt in segmentation]
+            ys = [pt[1] for pt in segmentation]
+        else:
+            xs = [pt[0] for pt in points]
+            ys = [pt[1] for pt in points]
+
+        bbox = [float(min(xs)), float(min(ys)), float(max(xs)), float(max(ys))]
+        label = str(shape.get("label") or "object").strip() or "object"
+        score = _parse_score_from_description(shape.get("description"))
+
+        annotations.append(
+            {
+                "id": idx,
+                "label": label,
+                "score": score,
+                "bbox_xyxy": bbox,
+                "segmentation": segmentation,
+            }
+        )
+    return annotations
+
+
+def _extract_annotations_from_json_payload(parsed: Any) -> list[dict[str, Any]]:
+    if not isinstance(parsed, dict):
+        return []
+    raw_annotations = parsed.get("annotations")
+    if isinstance(raw_annotations, list):
+        return raw_annotations
+    return _labelme_shapes_to_annotations(parsed.get("shapes"))
+
+
 def _write_manual_annotation_files(
     username: str,
     source_path: Path,
@@ -2080,8 +2153,7 @@ async def manual_load_result(
             parsed = json.loads(raw)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=400, detail=f"Failed to read annotation json: {exc}") from exc
-        if isinstance(parsed, dict) and isinstance(parsed.get("annotations"), list):
-            raw_annotations = parsed.get("annotations") or []
+        raw_annotations = _extract_annotations_from_json_payload(parsed)
 
     annotations = _sanitize_manual_annotations(raw_annotations, iw, ih, default_label=default_label)
 

@@ -10,7 +10,7 @@
   - 每图独立文件：`points_dir` 目录中每张图一个 `.json`。
 - 输出标注：
   - `bbox` -> Pascal VOC `xml`
-  - 分割轮廓 -> `json`
+  - 分割轮廓 -> `json`（兼容 Labelme：包含 `shapes/imagePath/imageWidth/imageHeight`，并保留本项目 `annotations` 字段）
 - 前端门户：创建任务、查看实时进度（WebSocket）、查看历史任务、预览结果、下载结果 ZIP。
 - 用户工作区隔离：每个用户独立 `workspaces/<username>/`。
 - 数据资产复用：历史数据集/示例图/扣图可复用，也可删除。

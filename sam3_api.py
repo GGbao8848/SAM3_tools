@@ -516,7 +516,52 @@ class SAM3SegmentationAPI:
         instances: list[dict[str, Any]],
         meta: dict[str, Any] | None = None,
     ) -> None:
+        labelme_shapes: list[dict[str, Any]] = []
+        for inst in instances:
+            label = str(inst.get("label") or "object")
+            score = inst.get("score")
+            description = f"score={float(score):.6f}" if isinstance(score, (int, float)) else ""
+
+            seg = inst.get("segmentation")
+            points: list[list[float]] = []
+            shape_type = "polygon"
+            if isinstance(seg, list):
+                points = [
+                    [float(pt[0]), float(pt[1])]
+                    for pt in seg
+                    if isinstance(pt, (list, tuple)) and len(pt) >= 2
+                ]
+
+            if len(points) < 3:
+                bbox = inst.get("bbox_xyxy")
+                if isinstance(bbox, (list, tuple)) and len(bbox) >= 4:
+                    x1, y1, x2, y2 = [float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])]
+                    points = [[x1, y1], [x2, y2]]
+                    shape_type = "rectangle"
+                else:
+                    continue
+
+            labelme_shapes.append(
+                {
+                    "label": label,
+                    "points": points,
+                    "group_id": None,
+                    "description": description,
+                    "shape_type": shape_type,
+                    "flags": {},
+                }
+            )
+
         payload: dict[str, Any] = {
+            # Labelme-compatible fields (retained alongside custom fields for backward compatibility).
+            "version": "5.0.1",
+            "flags": {},
+            "shapes": labelme_shapes,
+            "imagePath": image_path.name,
+            "imageData": None,
+            "imageHeight": int(height),
+            "imageWidth": int(width),
+            # Existing custom fields consumed by this project.
             "image": {
                 "file_name": image_path.name,
                 "path": str(image_path),
