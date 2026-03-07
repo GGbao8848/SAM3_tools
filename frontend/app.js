@@ -69,7 +69,13 @@ const i18nStrings = {
         // Sidebar
         datasets: '数据集',
         refresh: '刷新',
+        uploadAction: '上传',
         uploadZip: '上传 ZIP 或拖拽到此处',
+        datasetsAreaHint: '拖拽 ZIP 到列表或使用上传按钮',
+        referenceAreaHint: '拖拽图像到列表或使用上传按钮',
+        patchAreaHint: '拖拽图像到列表或使用上传按钮',
+        dropToUploadZip: '释放以上传 ZIP',
+        dropToUploadImage: '释放以上传图像',
         noDatasets: '未找到数据集',
         noImages: '无可用图像',
         loading: '加载中...',
@@ -78,6 +84,12 @@ const i18nStrings = {
         patchAssets: 'Patch Assets',
         selected: '已选',
         uploadPatch: '上传裁剪/Patch 图像',
+        uploadDatasetMonitor: '数据集上传',
+        uploadReferenceMonitor: '参考图上传',
+        uploadPatchMonitor: 'Patch 上传',
+        uploadingShort: '上传中',
+        uploadDone: '完成',
+        uploadFailed: '失败',
         // Advanced Settings
         advSettings: '高级设置',
         confidence: '置信度',
@@ -177,7 +189,13 @@ const i18nStrings = {
         // Sidebar
         datasets: 'Datasets',
         refresh: 'Refresh',
+        uploadAction: 'Upload',
         uploadZip: 'Upload ZIP or drag here',
+        datasetsAreaHint: 'Drop ZIP files into the list or use the upload button',
+        referenceAreaHint: 'Drop images into the list or use the upload button',
+        patchAreaHint: 'Drop images into the list or use the upload button',
+        dropToUploadZip: 'Release to upload ZIP',
+        dropToUploadImage: 'Release to upload image',
         noDatasets: 'No datasets found',
         noImages: 'No images available',
         loading: 'Loading...',
@@ -186,6 +204,12 @@ const i18nStrings = {
         patchAssets: 'Patch Assets',
         selected: 'Selected',
         uploadPatch: 'Upload Crop/Patch Image',
+        uploadDatasetMonitor: 'Dataset Upload',
+        uploadReferenceMonitor: 'Reference Upload',
+        uploadPatchMonitor: 'Patch Upload',
+        uploadingShort: 'Uploading',
+        uploadDone: 'Done',
+        uploadFailed: 'Failed',
         // Advanced Settings
         advSettings: 'Adv. Settings',
         confidence: 'Confidence',
@@ -344,6 +368,10 @@ const app = createApp({
         const selectedDatasets = ref([]);
         const expandedDatasets = ref({});
         const datasetExpandRequestSeq = ref({});
+        const datasetUploadInput = ref(null);
+        const referenceUploadInput = ref(null);
+        const patchUploadInput = ref(null);
+        const sidebarDropTarget = ref('');
         const referenceAssets = ref([]);
         const selectedReference = ref('');
         const templateAssets = ref([]);
@@ -373,6 +401,17 @@ const app = createApp({
         let pollTimer = null;
         let ws = null;
         const intervalIds = [];
+        let uploadStatusClearTimer = null;
+
+        const uploadStatus = ref({
+            visible: false,
+            active: false,
+            scope: '',
+            fileName: '',
+            progress: 0,
+            stage: 'idle',
+            error: ''
+        });
 
         // Canvas State
         const mainCanvas = ref(null);
@@ -480,6 +519,38 @@ const app = createApp({
         const allSelectableSelected = computed(() => {
             if (!selectableJobIds.value.length) return false;
             return selectableJobIds.value.every(id => selectedJobIds.value.includes(id));
+        });
+        const uploadMonitorVisible = computed(() => !!uploadStatus.value.visible);
+        const uploadMonitorProgress = computed(() => Math.max(0, Math.min(100, Math.round(uploadStatus.value.progress || 0))));
+        const uploadMonitorScopeText = computed(() => {
+            const scope = String(uploadStatus.value.scope || '').trim();
+            if (scope === 'dataset') return t('uploadDatasetMonitor');
+            if (scope === 'reference') return t('uploadReferenceMonitor');
+            if (scope === 'template') return t('uploadPatchMonitor');
+            return t('uploadAction');
+        });
+        const uploadMonitorStateText = computed(() => {
+            const stage = String(uploadStatus.value.stage || '').trim();
+            if (stage === 'done') return t('uploadDone');
+            if (stage === 'error') return t('uploadFailed');
+            return t('uploadingShort');
+        });
+        const uploadMonitorBarClass = computed(() => {
+            const stage = String(uploadStatus.value.stage || '').trim();
+            const scope = String(uploadStatus.value.scope || '').trim();
+            if (stage === 'error') return 'bg-rose-500';
+            if (scope === 'dataset') return 'bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.45)]';
+            if (scope === 'reference') return 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.45)]';
+            return 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.45)]';
+        });
+        const uploadMonitorPillClass = computed(() => {
+            const stage = String(uploadStatus.value.stage || '').trim();
+            const scope = String(uploadStatus.value.scope || '').trim();
+            if (stage === 'done') return 'text-emerald-200 border-emerald-300/30 bg-emerald-500/15';
+            if (stage === 'error') return 'text-rose-200 border-rose-300/30 bg-rose-500/15';
+            if (scope === 'dataset') return 'text-sky-200 border-sky-300/30 bg-sky-500/15';
+            if (scope === 'reference') return 'text-emerald-200 border-emerald-300/30 bg-emerald-500/15';
+            return 'text-amber-200 border-amber-300/30 bg-amber-500/15';
         });
         const modelStatusText = computed(() => {
             const state = String(modelStatus.value?.state || '').toLowerCase();
@@ -646,6 +717,101 @@ const app = createApp({
             }
             return res.json();
         };
+
+        const clearUploadStatus = () => {
+            if (uploadStatusClearTimer) {
+                clearTimeout(uploadStatusClearTimer);
+                uploadStatusClearTimer = null;
+            }
+            uploadStatus.value = {
+                visible: false,
+                active: false,
+                scope: '',
+                fileName: '',
+                progress: 0,
+                stage: 'idle',
+                error: ''
+            };
+        };
+
+        const scheduleUploadStatusClear = (delay = 1600) => {
+            if (uploadStatusClearTimer) clearTimeout(uploadStatusClearTimer);
+            uploadStatusClearTimer = setTimeout(() => {
+                clearUploadStatus();
+            }, delay);
+        };
+
+        const setUploadStatus = (scope, fileName, progress, stage = 'uploading', error = '') => {
+            if (uploadStatusClearTimer) {
+                clearTimeout(uploadStatusClearTimer);
+                uploadStatusClearTimer = null;
+            }
+            uploadStatus.value = {
+                visible: true,
+                active: stage === 'uploading',
+                scope: String(scope || ''),
+                fileName: String(fileName || ''),
+                progress: Math.max(0, Math.min(100, Number(progress || 0))),
+                stage,
+                error: String(error || '')
+            };
+        };
+
+        const uploadJsonWithProgress = (url, form, monitor = {}) => new Promise((resolve, reject) => {
+            const scope = String(monitor.scope || '').trim();
+            const fileName = String(monitor.fileName || '').trim();
+            setUploadStatus(scope, fileName, 0, 'uploading');
+
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', url, true);
+            const headers = buildAuthHeaders();
+            Object.entries(headers).forEach(([key, value]) => {
+                if (value !== undefined && value !== null && value !== '') xhr.setRequestHeader(key, value);
+            });
+
+            xhr.upload.onprogress = (event) => {
+                if (!event.lengthComputable) return;
+                const percent = event.total > 0 ? (event.loaded / event.total) * 100 : 0;
+                setUploadStatus(scope, fileName, percent, 'uploading');
+            };
+
+            xhr.onload = () => {
+                let payload = null;
+                try {
+                    payload = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+                } catch (err) {
+                    payload = null;
+                }
+
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    setUploadStatus(scope, fileName, 100, 'done');
+                    scheduleUploadStatusClear();
+                    resolve(payload || {});
+                    return;
+                }
+
+                const message = payload?.detail || payload?.error || `HTTP ${xhr.status}`;
+                setUploadStatus(scope, fileName, uploadStatus.value.progress || 0, 'error', message);
+                scheduleUploadStatusClear(3200);
+                reject(new Error(message));
+            };
+
+            xhr.onerror = () => {
+                const message = 'Network error';
+                setUploadStatus(scope, fileName, uploadStatus.value.progress || 0, 'error', message);
+                scheduleUploadStatusClear(3200);
+                reject(new Error(message));
+            };
+
+            xhr.onabort = () => {
+                const message = 'Upload aborted';
+                setUploadStatus(scope, fileName, uploadStatus.value.progress || 0, 'error', message);
+                scheduleUploadStatusClear(3200);
+                reject(new Error(message));
+            };
+
+            xhr.send(form);
+        });
 
         const resetModelStatus = () => {
             modelStatus.value = {
@@ -833,6 +999,14 @@ const app = createApp({
             );
         };
 
+        const normalizeZipFile = (file) => {
+            if (!(file instanceof File)) return null;
+            const name = String(file.name || '').trim();
+            const type = String(file.type || '').toLowerCase();
+            if (/\.zip$/i.test(name) || type.includes('zip')) return file;
+            return null;
+        };
+
         const uploadAssetFile = async (file, category) => {
             const normalized = normalizeImageFile(file);
             if (!normalized) throw new Error('Invalid image file');
@@ -842,7 +1016,10 @@ const app = createApp({
             form.set('category', category === 'reference' ? 'template_reference' : 'template_patch');
             appendLog(`Uploading asset ${normalized.name || 'clipboard-image'}...`);
 
-            const res = await fetchJson('/api/files/upload_image', { method: 'POST', body: form });
+            const res = await uploadJsonWithProgress('/api/files/upload_image', form, {
+                scope: category === 'reference' ? 'reference' : 'template',
+                fileName: normalized.name || buildClipboardFileName(normalized)
+            });
             await refreshStorage();
 
             if (category === 'reference') {
@@ -854,6 +1031,27 @@ const app = createApp({
                 }
             }
             appendLog(`Asset uploaded`, 'ok');
+            return res;
+        };
+
+        const uploadDatasetZipFile = async (file) => {
+            const normalized = normalizeZipFile(file);
+            if (!normalized) throw new Error('Invalid ZIP file');
+
+            const form = new FormData();
+            form.set('dataset_zip', normalized);
+            form.set('dataset_name', normalized.name.replace(/\.zip$/i, ''));
+            appendLog(`Uploading dataset ${normalized.name}...`);
+
+            const res = await uploadJsonWithProgress('/api/datasets/upload_zip', form, {
+                scope: 'dataset',
+                fileName: normalized.name
+            });
+            await refreshStorage();
+            if (res.image_dir && !selectedDatasets.value.includes(res.image_dir)) {
+                selectedDatasets.value.push(res.image_dir);
+            }
+            appendLog(`Dataset uploaded: ${res.total_images} images`, 'ok');
             return res;
         };
 
@@ -934,17 +1132,7 @@ const app = createApp({
             if (!file) return;
             input.value = ''; // reset
             try {
-                const form = new FormData();
-                form.set('dataset_zip', file);
-                form.set('dataset_name', file.name.replace(/\.zip$/i, ''));
-                appendLog(`Uploading dataset ${file.name}...`);
-
-                const res = await fetchJson('/api/datasets/upload_zip', { method: 'POST', body: form });
-                await refreshStorage();
-                if (res.image_dir && !selectedDatasets.value.includes(res.image_dir)) {
-                    selectedDatasets.value.push(res.image_dir);
-                }
-                appendLog(`Dataset uploaded: ${res.total_images} images`, 'ok');
+                await uploadDatasetZipFile(file);
             } catch (err) {
                 appendLog(`Upload failed: ${err.message}`, 'err');
             }
@@ -958,6 +1146,63 @@ const app = createApp({
                 await uploadAssetFile(file, category);
             } catch (err) {
                 appendLog(`Upload failed: ${err.message}`, 'err');
+            }
+        };
+
+        const openSidebarUploadDialog = (kind) => {
+            const mapping = {
+                dataset: datasetUploadInput.value,
+                reference: referenceUploadInput.value,
+                template: patchUploadInput.value
+            };
+            const input = mapping[String(kind || '').trim()];
+            if (input && typeof input.click === 'function') input.click();
+        };
+
+        const getSidebarDropFile = (kind, dataTransfer) => {
+            const scope = String(kind || '').trim();
+            if (scope === 'dataset') return getDataTransferZipFile(dataTransfer);
+            if (scope === 'reference' || scope === 'template') return getDataTransferImageFile(dataTransfer);
+            return null;
+        };
+
+        const handleSidebarListDragEnter = (kind, e) => {
+            const file = getSidebarDropFile(kind, e?.dataTransfer);
+            if (!file) return;
+            sidebarDropTarget.value = String(kind || '');
+            if (e?.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        };
+
+        const handleSidebarListDragOver = (kind, e) => {
+            const file = getSidebarDropFile(kind, e?.dataTransfer);
+            if (!file) return;
+            sidebarDropTarget.value = String(kind || '');
+            if (e?.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        };
+
+        const handleSidebarListDragLeave = (kind, e) => {
+            const current = e?.currentTarget;
+            const related = e?.relatedTarget;
+            if (current && related && current.contains(related)) return;
+            if (sidebarDropTarget.value === String(kind || '')) sidebarDropTarget.value = '';
+        };
+
+        const handleSidebarListDrop = async (kind, e) => {
+            sidebarDropTarget.value = '';
+            const scope = String(kind || '').trim();
+            const file = getSidebarDropFile(scope, e?.dataTransfer);
+            if (!file) return;
+            try {
+                if (scope === 'dataset') {
+                    await uploadDatasetZipFile(file);
+                    appendLog(`Dropped ZIP uploaded: ${file.name}`, 'ok');
+                    return;
+                }
+                const category = scope === 'reference' ? 'reference' : 'template';
+                await uploadAssetFile(file, category);
+                appendLog(`Dropped image uploaded: ${file.name}`, 'ok');
+            } catch (err) {
+                appendLog(`Drop upload failed: ${err.message}`, 'err');
             }
         };
 
@@ -2473,6 +2718,23 @@ const app = createApp({
             return null;
         };
 
+        const getDataTransferZipFile = (dataTransfer) => {
+            if (!dataTransfer) return null;
+            const items = Array.from(dataTransfer.items || []);
+            for (const item of items) {
+                if (!item || item.kind !== 'file') continue;
+                const file = item.getAsFile ? item.getAsFile() : null;
+                const normalized = normalizeZipFile(file);
+                if (normalized) return normalized;
+            }
+            const files = Array.from(dataTransfer.files || []);
+            for (const file of files) {
+                const normalized = normalizeZipFile(file);
+                if (normalized) return normalized;
+            }
+            return null;
+        };
+
         const handleCanvasDragEnter = (e) => {
             const imageFile = getDataTransferImageFile(e?.dataTransfer);
             const jobPayload = getJobResultDragPayload(e?.dataTransfer);
@@ -2553,6 +2815,7 @@ const app = createApp({
                 window.removeEventListener('pointerdown', handleGlobalPointerDown, true);
                 window.removeEventListener('keydown', handleGlobalKeydown);
                 for (const id of intervalIds) clearInterval(id);
+                if (uploadStatusClearTimer) clearTimeout(uploadStatusClearTimer);
                 if (ws) ws.close();
             });
         });
@@ -2967,15 +3230,16 @@ const app = createApp({
             locale, t, toggleLocale,
             advSettingsOpen,
             isDatasetsOpen, isReferenceOpen, isPatchOpen,
+            datasetUploadInput, referenceUploadInput, patchUploadInput, sidebarDropTarget,
             authUsername, loggedInUser, saveAuth,
             tabs, activeTab, activeTabLabel,
-            datasets, selectedDatasets, expandedDatasets, handleDatasetUpload, toggleDatasetSelection, toggleDatasetExpand, deleteDataset, refreshStorage,
+            datasets, selectedDatasets, expandedDatasets, handleDatasetUpload, toggleDatasetSelection, toggleDatasetExpand, deleteDataset, refreshStorage, openSidebarUploadDialog, handleSidebarListDragEnter, handleSidebarListDragOver, handleSidebarListDragLeave, handleSidebarListDrop,
             referenceAssets, selectedReference, selectReference, handleAssetUpload, deleteAsset,
             templateAssets, selectedTemplates, toggleTemplateSelection,
             config,
             jobs, activeJob, resultViewTab, toggleJob, downloadResult, downloadJobResult, deleteJob, stopJob, isDownloading, deletingJobId, stoppingJobId,
             selectedJobIds, selectedJobCount, showJobCheckboxes, isBatchDeleting, allSelectableSelected, isJobSelected, toggleJobSelection, toggleSelectAllJobs, batchDeleteSelectedJobs,
-            modelStatus, modelStatusText, modelStatusPillClass, modelStatusDotClass, modelStatusTitle,
+            modelStatus, modelStatusText, modelStatusPillClass, modelStatusDotClass, modelStatusTitle, uploadStatus, uploadMonitorVisible, uploadMonitorProgress, uploadMonitorScopeText, uploadMonitorStateText, uploadMonitorBarClass, uploadMonitorPillClass,
             buildExternalViewerUrl, getResultImagePath, openExternalViewer,
             startJobResultDrag, importHistoryResultToManual, canImportResultToManual, importAllJobResultsToManual, canImportAllJobResultsToManual, manualImportingFromDrop, manualRefreshBusy, refreshManualCleanedJobResultPreviews,
             autoLogs, formatTimeShort, formatTimeCompact, formatJobTitle, formatJobTypeCompact, formatJobStatusCompact, getJobStatusBadgeClass,

@@ -324,100 +324,117 @@
 
       <!-- Left Sidebar: Assets Manager -->
       <aside
-        class="col-span-12 2xl:col-span-2 xl:col-span-2 lg:col-span-3 flex flex-col gap-1.5 overflow-hidden h-full min-h-0">
+        class="col-span-12 2xl:col-span-2 xl:col-span-2 lg:col-span-3 flex flex-col gap-1 overflow-hidden h-full min-h-0">
 
         <!-- Datasets -->
         <div
           class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col transition-all overflow-hidden min-h-0"
-          :class="isDatasetsOpen ? 'flex-1 min-h-[180px]' : 'shrink-0'">
-            <div
-              class="px-3 py-2 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
-              :class="isDatasetsOpen ? 'border-slate-100' : ''" @click="isDatasetsOpen = !isDatasetsOpen">
-            <h2 class="font-mono font-semibold text-[13px] flex items-center gap-1.5 select-none">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                class="w-3.5 h-3.5 text-slate-400 transition-transform duration-200"
-                :class="isDatasetsOpen ? 'rotate-90' : ''">
-                <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"></path>
-              </svg>
-              <i data-lucide="folder" class="w-3.5 h-3.5 text-primary-500"></i> {{ t('datasets') }}
-            </h2>
-            <button @click.stop="refreshStorage" :title="t('refresh')"
-              class="text-slate-400 hover:text-primary-500 transition-colors cursor-pointer p-0.5">
-              <i data-lucide="refresh-cw" class="w-3 h-3"></i>
-            </button>
+          :class="isDatasetsOpen ? 'flex-1 min-h-[156px]' : 'shrink-0'">
+          <div
+            class="px-2.5 py-1.5 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
+            :class="isDatasetsOpen ? 'border-slate-100' : ''" @click="isDatasetsOpen = !isDatasetsOpen">
+            <div class="min-w-0 flex items-center gap-1.5">
+              <h2 class="font-mono font-semibold text-[12px] flex items-center gap-1.5 select-none min-w-0">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  class="w-3.5 h-3.5 text-slate-400 transition-transform duration-200 shrink-0"
+                  :class="isDatasetsOpen ? 'rotate-90' : ''">
+                  <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"></path>
+                </svg>
+                <i data-lucide="folder" class="w-3.5 h-3.5 text-primary-500 shrink-0"></i>
+                <span class="truncate">{{ t('datasets') }}</span>
+              </h2>
+              <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-primary-50 text-primary-700 border border-primary-100 shrink-0">
+                {{ datasets.length }}
+              </span>
+            </div>
+            <div class="flex items-center gap-1">
+              <button @click.stop="openSidebarUploadDialog('dataset')" :title="t('uploadAction')"
+                class="text-[10px] bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 px-1.5 py-1 rounded transition-colors cursor-pointer flex items-center gap-1">
+                <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+              </button>
+              <button @click.stop="refreshStorage" :title="t('refresh')"
+                class="text-[10px] bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 px-1.5 py-1 rounded transition-colors cursor-pointer flex items-center gap-1">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
           </div>
 
-          <div v-show="isDatasetsOpen" class="px-2.5 pb-2.5 pt-1.5 flex flex-col gap-2 flex-1 min-h-0">
-            <div class="relative group shrink-0">
-              <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                accept=".zip,application/zip" @change="e => handleDatasetUpload(e.target)">
-              <div
-                class="border border-dashed border-slate-300 rounded-lg p-2 text-center group-hover:bg-slate-50 group-hover:border-primary-400 transition-colors bg-slate-50/30">
-                <p class="text-[11px] text-slate-500 font-medium">{{ t('uploadZip') }}</p>
-              </div>
-            </div>
+          <input ref="datasetUploadInput" type="file" class="hidden" accept=".zip,application/zip"
+            @change="e => handleDatasetUpload(e.target)">
 
-            <div class="flex flex-col gap-1 overflow-y-auto flex-1 min-h-0 custom-scrollbar">
-              <div v-if="!datasets.length"
-                class="text-[10px] text-slate-400 text-center py-1.5 border border-slate-100 rounded-md border-dashed">
-                {{ t('noDatasets') }}
+          <div v-show="isDatasetsOpen" class="px-1.5 pb-1.5 pt-1 flex flex-col flex-1 min-h-0">
+            <div
+              class="flex flex-col flex-1 min-h-0 rounded-lg border overflow-hidden transition-all"
+              :class="sidebarDropTarget === 'dataset' ? 'border-primary-400 bg-primary-50/60 ring-1 ring-primary-200' : 'border-slate-200/80 bg-slate-50/40'"
+              @dragenter.prevent.stop="handleSidebarListDragEnter('dataset', $event)"
+              @dragover.prevent.stop="handleSidebarListDragOver('dataset', $event)"
+              @dragleave.stop="handleSidebarListDragLeave('dataset', $event)"
+              @drop.prevent.stop="handleSidebarListDrop('dataset', $event)">
+              <div class="px-2 py-1 border-b text-[9px] font-medium flex items-center justify-between"
+                :class="sidebarDropTarget === 'dataset' ? 'border-primary-200 text-primary-700 bg-primary-100/70' : 'border-slate-200 text-slate-500 bg-white/70'">
+                <span class="truncate">{{ sidebarDropTarget === 'dataset' ? t('dropToUploadZip') : t('datasetsAreaHint') }}</span>
+                <span class="font-mono shrink-0">{{ datasets.length }}</span>
               </div>
 
-              <div v-for="ds in datasets" :key="ds.dataset_id"
-                class="group text-[12px] p-1.5 rounded-md border transition-all cursor-pointer flex flex-col gap-1.5"
-                :class="selectedDatasets.includes(ds.image_dir) ? 'border-primary-500 bg-primary-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
-                @click="toggleDatasetSelection(ds.image_dir)">
-                <div class="flex items-center justify-between gap-1.5">
-                  <div class="overflow-hidden flex items-center gap-1 flex-1">
+              <div class="flex flex-col gap-1 overflow-y-auto flex-1 min-h-0 custom-scrollbar p-1">
+                <div v-if="!datasets.length"
+                  class="text-[10px] text-slate-400 text-center py-4 rounded-md border border-slate-200/80 bg-white">
+                  {{ t('noDatasets') }}
+                </div>
+
+                <div v-for="ds in datasets" :key="ds.dataset_id"
+                  class="group rounded-md border transition-all cursor-pointer flex flex-col gap-1 px-1.5 py-1"
+                  :class="selectedDatasets.includes(ds.image_dir) ? 'border-primary-500 bg-white shadow-sm ring-1 ring-primary-100' : 'border-slate-200/80 hover:border-slate-300 bg-white'"
+                  @click="toggleDatasetSelection(ds.image_dir)">
+                  <div class="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-1">
                     <button @click.stop="toggleDatasetExpand(ds.dataset_id)"
-                      class="text-slate-400 hover:text-slate-600 p-0.5 rounded transition-colors flex-shrink-0">
+                      class="text-slate-400 hover:text-slate-700 p-0.5 rounded transition-colors flex-shrink-0">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                         class="w-3.5 h-3.5 transition-transform duration-200"
                         :class="expandedDatasets[ds.dataset_id] ? 'rotate-90' : ''">
                         <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"></path>
                       </svg>
                     </button>
-                    <div class="overflow-hidden">
-                      <div class="font-mono text-[11.5px] text-slate-800 truncate" :title="ds.dataset_id">{{ ds.dataset_id
-                        }}
-                      </div>
-                      <div class="text-[9.5px] text-slate-500 truncate">{{ ds.total_images }} imgs | {{
-                        formatTimeShort(ds.uploaded_at) }}</div>
+                    <div class="overflow-hidden min-w-0 leading-tight">
+                      <div class="font-mono text-[10.5px] text-slate-800 truncate" :title="ds.dataset_id">{{ ds.dataset_id }}</div>
+                      <div class="text-[9px] text-slate-500 truncate">{{ formatTimeShort(ds.uploaded_at) }}</div>
                     </div>
+                    <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded-full border border-primary-100 bg-primary-50 text-primary-700">
+                      {{ ds.total_images }}
+                    </span>
+                    <button @click.stop="deleteDataset(ds.dataset_id)"
+                      class="text-slate-400 hover:text-rose-500 p-0.5 rounded-md hover:bg-rose-50 transition-colors cursor-pointer flex-shrink-0">
+                      <i data-lucide="trash-2" class="w-3 h-3"></i>
+                    </button>
                   </div>
-                  <button @click.stop="deleteDataset(ds.dataset_id)"
-                    class="text-slate-300 hover:text-rose-500 p-0.5 rounded-md hover:bg-rose-50 transition-colors cursor-pointer opacity-0 group-hover:opacity-100 flex-shrink-0">
-                    <i data-lucide="trash-2" class="w-3 h-3"></i>
-                  </button>
-                </div>
 
-                <!-- Expanded Thumbnails List -->
-                <div v-if="expandedDatasets[ds.dataset_id]"
-                  class="mt-0.5 border-t border-slate-200/60 pt-1.5 pl-5 flex flex-col gap-1 cursor-default" @click.stop>
-                  <div v-if="expandedDatasets[ds.dataset_id].loading"
-                    class="text-[9.5px] text-slate-400 py-1.5 flex items-center gap-1">
-                    <svg class="w-3 h-3 animate-spin text-slate-400" xmlns="http://www.w3.org/2000/svg" fill="none"
-                      viewBox="0 0 24 24">
-                      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                      <path class="opacity-75" fill="currentColor"
-                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
-                      </path>
-                    </svg>
-                    {{ t('loading') }}
-                  </div>
-                  <div v-else-if="expandedDatasets[ds.dataset_id].error" class="text-[9.5px] text-rose-500 py-1">
-                    {{ expandedDatasets[ds.dataset_id].error }}
-                  </div>
-                  <div v-else-if="expandedDatasets[ds.dataset_id].images.length > 0"
-                    class="flex flex-col gap-1.5 max-h-36 overflow-y-auto pr-1">
-                    <div v-for="img in expandedDatasets[ds.dataset_id].images" :key="img.path"
-                      class="border border-slate-200/80 rounded p-1 bg-white shadow-sm hover:border-primary-200 transition-colors">
-                      <div class="truncate text-[9px] text-slate-500 mb-1 font-mono" :title="img.filename">{{
-                        img.filename }}</div>
-                      <lazy-image :path="img.path"></lazy-image>
+                  <div v-if="expandedDatasets[ds.dataset_id]"
+                    class="mt-0.5 border-t border-slate-200/80 pt-1 pl-5 flex flex-col gap-0.5 cursor-default" @click.stop>
+                    <div v-if="expandedDatasets[ds.dataset_id].loading"
+                      class="text-[9px] text-slate-400 py-1 flex items-center gap-1">
+                      <svg class="w-3 h-3 animate-spin text-slate-400" xmlns="http://www.w3.org/2000/svg" fill="none"
+                        viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor"
+                          d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
+                        </path>
+                      </svg>
+                      {{ t('loading') }}
                     </div>
+                    <div v-else-if="expandedDatasets[ds.dataset_id].error" class="text-[9px] text-rose-500 py-1">
+                      {{ expandedDatasets[ds.dataset_id].error }}
+                    </div>
+                    <div v-else-if="expandedDatasets[ds.dataset_id].images.length > 0"
+                      class="flex flex-col gap-0.5 max-h-28 overflow-y-auto pr-0.5 custom-scrollbar">
+                      <div v-for="(img, imgIdx) in expandedDatasets[ds.dataset_id].images" :key="img.path"
+                        class="flex items-center gap-1.5 rounded-md px-1.5 py-1 bg-slate-50 border border-slate-200/70">
+                        <span class="text-[8px] text-slate-400 font-mono shrink-0">{{ imgIdx + 1 }}</span>
+                        <i data-lucide="file-image" class="w-3 h-3 text-slate-400 shrink-0"></i>
+                        <span class="truncate text-[9px] text-slate-600 font-mono" :title="img.filename">{{ img.filename }}</span>
+                      </div>
+                    </div>
+                    <div v-else class="text-[9px] text-slate-400 py-1">{{ t('noImages') }}</div>
                   </div>
-                  <div v-else class="text-[9.5px] text-slate-400 py-1">{{ t('noImages') }}</div>
                 </div>
               </div>
             </div>
@@ -427,43 +444,63 @@
         <!-- Reference Images (Visual Prompt) -->
         <div
           class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col transition-all overflow-hidden"
-          :class="isReferenceOpen ? (referenceAssets.length ? 'h-[176px]' : 'h-[118px]') : 'shrink-0'">
+          :class="isReferenceOpen ? (referenceAssets.length ? 'h-[162px]' : 'h-[108px]') : 'shrink-0'">
             <div
-              class="px-3 py-2 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
+              class="px-2.5 py-1.5 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
               :class="isReferenceOpen ? 'border-slate-100' : ''" @click="isReferenceOpen = !isReferenceOpen">
+              <div class="min-w-0 flex items-center gap-1.5">
               <h2 class="font-mono font-semibold text-[13px] flex items-center gap-1.5 select-none">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                  class="w-3.5 h-3.5 text-slate-400 transition-transform duration-200"
+                  class="w-3.5 h-3.5 text-slate-400 transition-transform duration-200 shrink-0"
                   :class="isReferenceOpen ? 'rotate-90' : ''">
                   <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"></path>
                 </svg>
-                <i data-lucide="image" class="w-3.5 h-3.5 text-emerald-500"></i> {{ t('referenceList') }}
+                <i data-lucide="image" class="w-3.5 h-3.5 text-emerald-500 shrink-0"></i> {{ t('referenceList') }}
               </h2>
+              <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100 shrink-0">
+                {{ referenceAssets.length }}
+              </span>
+              </div>
+              <button @click.stop="openSidebarUploadDialog('reference')" :title="t('uploadAction')"
+                class="text-[10px] bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 px-1.5 py-1 rounded transition-colors cursor-pointer flex items-center gap-1">
+                <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+              </button>
             </div>
 
-            <div v-show="isReferenceOpen" class="px-2.5 pb-2.5 pt-1.5 flex flex-col gap-2 flex-1 min-h-0">
-              <div class="relative group shrink-0">
-                <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" accept="image/*"
-                  @change="e => handleAssetUpload(e.target, 'reference')">
-                <div
-                  class="border border-dashed border-slate-300 rounded-lg p-2 text-center group-hover:bg-slate-50 group-hover:border-emerald-400 transition-colors bg-slate-50/30">
-                  <p class="text-[11px] text-slate-500 font-medium">{{ t('uploadRefImage') }}</p>
+            <input ref="referenceUploadInput" type="file" class="hidden" accept="image/*"
+              @change="e => handleAssetUpload(e.target, 'reference')">
+
+            <div v-show="isReferenceOpen" class="px-1.5 pb-1.5 pt-1 flex flex-col flex-1 min-h-0">
+              <div
+                class="flex flex-col flex-1 min-h-0 rounded-lg border overflow-hidden transition-all"
+                :class="sidebarDropTarget === 'reference' ? 'border-emerald-400 bg-emerald-50/60 ring-1 ring-emerald-200' : 'border-slate-200/80 bg-slate-50/40'"
+                @dragenter.prevent.stop="handleSidebarListDragEnter('reference', $event)"
+                @dragover.prevent.stop="handleSidebarListDragOver('reference', $event)"
+                @dragleave.stop="handleSidebarListDragLeave('reference', $event)"
+                @drop.prevent.stop="handleSidebarListDrop('reference', $event)">
+                <div class="px-2 py-1 border-b text-[9px] font-medium flex items-center justify-between"
+                  :class="sidebarDropTarget === 'reference' ? 'border-emerald-200 text-emerald-700 bg-emerald-100/70' : 'border-slate-200 text-slate-500 bg-white/70'">
+                  <span class="truncate">{{ sidebarDropTarget === 'reference' ? t('dropToUploadImage') : t('referenceAreaHint') }}</span>
+                  <span class="font-mono shrink-0">{{ referenceAssets.length }}</span>
                 </div>
-              </div>
-              <div class="flex flex-col gap-1 overflow-y-auto flex-1 min-h-0 custom-scrollbar">
-                <div v-for="item in referenceAssets" :key="item.path"
-                  class="group p-1.5 rounded-md border transition-all cursor-pointer flex items-center justify-between gap-1.5"
-                  :class="selectedReference === item.path ? 'border-emerald-500 bg-emerald-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
-                  @click="selectReference(item.path)">
-                  <div class="overflow-hidden">
-                    <div class="font-medium text-[10.5px] text-slate-700 truncate" :title="item.filename">{{ item.filename
-                      }}
-                    </div>
+                <div class="flex flex-col gap-1 overflow-y-auto flex-1 min-h-0 custom-scrollbar p-1">
+                  <div v-if="!referenceAssets.length"
+                    class="text-[10px] text-slate-400 text-center py-4 rounded-md border border-slate-200/80 bg-white">
+                    {{ t('noImages') }}
                   </div>
-                  <button @click.stop="deleteAsset(item.path)"
-                    class="text-slate-300 hover:text-rose-500 p-0.5 opacity-0 group-hover:opacity-100 flex-shrink-0">
-                    <i data-lucide="trash-2" class="w-2.5 h-2.5"></i>
-                  </button>
+                  <div v-for="item in referenceAssets" :key="item.path"
+                    class="group px-1.5 py-1 rounded-md border transition-all cursor-pointer flex items-center justify-between gap-1.5"
+                    :class="selectedReference === item.path ? 'border-emerald-500 bg-white shadow-sm ring-1 ring-emerald-100' : 'border-slate-200/80 hover:border-slate-300 bg-white'"
+                    @click="selectReference(item.path)">
+                    <div class="overflow-hidden min-w-0 flex items-center gap-1.5">
+                      <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+                      <div class="font-medium text-[10px] text-slate-700 truncate" :title="item.filename">{{ item.filename }}</div>
+                    </div>
+                    <button @click.stop="deleteAsset(item.path)"
+                      class="text-slate-400 hover:text-rose-500 p-0.5 flex-shrink-0">
+                      <i data-lucide="trash-2" class="w-3 h-3"></i>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -472,46 +509,68 @@
         <!-- Template Patches (Crops) -->
         <div
           class="bg-surface rounded-xl border border-slate-200 shadow-sm flex flex-col transition-all overflow-hidden"
-          :class="isPatchOpen ? (templateAssets.length ? 'h-[176px]' : 'h-[118px]') : 'shrink-0'">
+          :class="isPatchOpen ? (templateAssets.length ? 'h-[162px]' : 'h-[108px]') : 'shrink-0'">
             <div
-              class="px-3 py-2 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
+              class="px-2.5 py-1.5 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between border-b border-transparent shrink-0"
               :class="isPatchOpen ? 'border-slate-100' : ''" @click="isPatchOpen = !isPatchOpen">
+              <div class="min-w-0 flex items-center gap-1.5">
               <h2 class="font-mono font-semibold text-[13px] flex items-center gap-1.5 select-none">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                  class="w-3.5 h-3.5 text-slate-400 transition-transform duration-200"
+                  class="w-3.5 h-3.5 text-slate-400 transition-transform duration-200 shrink-0"
                   :class="isPatchOpen ? 'rotate-90' : ''">
                   <path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"></path>
                 </svg>
-                <i data-lucide="scissors" class="w-3.5 h-3.5 text-amber-500"></i> {{ t('patchAssets') }}
+                <i data-lucide="scissors" class="w-3.5 h-3.5 text-amber-500 shrink-0"></i> {{ t('patchAssets') }}
               </h2>
-              <span v-show="selectedTemplates.length"
-                class="text-[9px] text-amber-600 bg-amber-50 border border-amber-100 px-1 py-0.5 rounded">{{
-                t('selected') }} {{ selectedTemplates.length }}</span>
+              <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-100 shrink-0">
+                {{ templateAssets.length }}
+              </span>
+              </div>
+              <div class="flex items-center gap-1">
+                <span v-show="selectedTemplates.length"
+                  class="text-[9px] text-amber-600 bg-amber-50 border border-amber-100 px-1.5 py-0.5 rounded-full">{{
+                  t('selected') }} {{ selectedTemplates.length }}</span>
+                <button @click.stop="openSidebarUploadDialog('template')" :title="t('uploadAction')"
+                  class="text-[10px] bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 px-1.5 py-1 rounded transition-colors cursor-pointer flex items-center gap-1">
+                  <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
             </div>
 
-            <div v-show="isPatchOpen" class="px-2.5 pb-2.5 pt-1.5 flex flex-col gap-2 flex-1 min-h-0">
-              <div class="relative group shrink-0">
-                <input type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" accept="image/*"
-                  @change="e => handleAssetUpload(e.target, 'template')">
-                <div
-                  class="border border-dashed border-slate-300 rounded-lg p-2 text-center group-hover:bg-slate-50 group-hover:border-amber-400 transition-colors bg-slate-50/30">
-                  <p class="text-[11px] text-slate-500 font-medium">{{ t('uploadPatch') }}</p>
+            <input ref="patchUploadInput" type="file" class="hidden" accept="image/*"
+              @change="e => handleAssetUpload(e.target, 'template')">
+
+            <div v-show="isPatchOpen" class="px-1.5 pb-1.5 pt-1 flex flex-col flex-1 min-h-0">
+              <div
+                class="flex flex-col flex-1 min-h-0 rounded-lg border overflow-hidden transition-all"
+                :class="sidebarDropTarget === 'template' ? 'border-amber-400 bg-amber-50/60 ring-1 ring-amber-200' : 'border-slate-200/80 bg-slate-50/40'"
+                @dragenter.prevent.stop="handleSidebarListDragEnter('template', $event)"
+                @dragover.prevent.stop="handleSidebarListDragOver('template', $event)"
+                @dragleave.stop="handleSidebarListDragLeave('template', $event)"
+                @drop.prevent.stop="handleSidebarListDrop('template', $event)">
+                <div class="px-2 py-1 border-b text-[9px] font-medium flex items-center justify-between"
+                  :class="sidebarDropTarget === 'template' ? 'border-amber-200 text-amber-700 bg-amber-100/70' : 'border-slate-200 text-slate-500 bg-white/70'">
+                  <span class="truncate">{{ sidebarDropTarget === 'template' ? t('dropToUploadImage') : t('patchAreaHint') }}</span>
+                  <span class="font-mono shrink-0">{{ templateAssets.length }}</span>
                 </div>
-              </div>
-              <div class="flex flex-col gap-1 overflow-y-auto flex-1 min-h-0 custom-scrollbar">
-                <div v-for="item in templateAssets" :key="item.path"
-                  class="group p-1.5 rounded-md border transition-all cursor-pointer flex items-center justify-between gap-1.5"
-                  :class="selectedTemplates.includes(item.path) ? 'border-amber-500 bg-amber-50 shadow-sm' : 'border-slate-100 hover:border-slate-300 bg-white'"
-                  @click="toggleTemplateSelection(item.path)">
-                  <div class="overflow-hidden">
-                    <div class="font-medium text-[10.5px] text-slate-700 truncate" :title="item.filename">{{ item.filename
-                      }}
-                    </div>
+                <div class="flex flex-col gap-1 overflow-y-auto flex-1 min-h-0 custom-scrollbar p-1">
+                  <div v-if="!templateAssets.length"
+                    class="text-[10px] text-slate-400 text-center py-4 rounded-md border border-slate-200/80 bg-white">
+                    {{ t('noImages') }}
                   </div>
-                  <button @click.stop="deleteAsset(item.path)"
-                    class="text-slate-300 hover:text-rose-500 p-0.5 opacity-0 group-hover:opacity-100 flex-shrink-0">
-                    <i data-lucide="trash-2" class="w-2.5 h-2.5"></i>
-                  </button>
+                  <div v-for="item in templateAssets" :key="item.path"
+                    class="group px-1.5 py-1 rounded-md border transition-all cursor-pointer flex items-center justify-between gap-1.5"
+                    :class="selectedTemplates.includes(item.path) ? 'border-amber-500 bg-white shadow-sm ring-1 ring-amber-100' : 'border-slate-200/80 hover:border-slate-300 bg-white'"
+                    @click="toggleTemplateSelection(item.path)">
+                    <div class="overflow-hidden min-w-0 flex items-center gap-1.5">
+                      <span class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>
+                      <div class="font-medium text-[10px] text-slate-700 truncate" :title="item.filename">{{ item.filename }}</div>
+                    </div>
+                    <button @click.stop="deleteAsset(item.path)"
+                      class="text-slate-400 hover:text-rose-500 p-0.5 flex-shrink-0">
+                      <i data-lucide="trash-2" class="w-3 h-3"></i>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -675,7 +734,7 @@
 
     <!-- Live Status Module (System Monitor) — reduced height -->
     <div
-      class="bg-primary-950 text-white rounded-xl shadow-md p-2 flex flex-col gap-1.5 relative overflow-hidden shrink-0 border border-primary-900 h-[108px]">
+      class="bg-primary-950 text-white rounded-xl shadow-md p-2 flex flex-col gap-1.5 relative overflow-hidden shrink-0 border border-primary-900 h-[112px]">
       <!-- Subtle background glow -->
       <div class="absolute -right-10 -top-10 w-32 h-32 bg-primary-500/20 blur-2xl rounded-full pointer-events-none">
       </div>
@@ -693,45 +752,70 @@
         </span>
       </div>
 
-      <div v-if="activeJob" class="z-10 flex flex-col gap-1 min-h-0">
-        <div class="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1">
-          <div class="font-mono text-[9px] text-primary-300 truncate tracking-wide min-w-0" :title="activeJob.job_id">{{
-            activeJob.job_id }}</div>
-          <div
-                class="text-[8px] font-semibold px-1.5 py-0.5 rounded bg-black/30 border border-white/10 uppercase tracking-wide"
-                :class="{
-                  'text-cta-300 border-cta-400/30': activeJob.status==='completed',
-                  'text-cyan-300 border-cyan-400/30': activeJob.status==='cleaned',
-                  'text-sky-300 border-sky-400/30': activeJob.status==='cleaning',
-                  'text-amber-300 border-amber-400/30': activeJob.status==='running' || activeJob.status==='cancelling' || activeJob.status==='queued',
-                  'text-slate-300 border-slate-300/30': activeJob.status==='cancelled' || activeJob.status==='idle',
-                  'text-rose-300 border-rose-400/30': activeJob.status==='failed'
-                }">
-            {{ formatJobStatusCompact(activeJob.status) }}
+      <div class="z-10 flex flex-col gap-1 min-h-0 flex-1">
+        <div v-if="uploadMonitorVisible" class="rounded-lg border border-white/10 bg-black/20 px-2 py-1 flex flex-col gap-1">
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0 flex items-center gap-1.5">
+              <i data-lucide="upload-cloud" class="w-3 h-3 text-primary-200 shrink-0"></i>
+              <span class="text-[9px] font-semibold text-primary-100 truncate">{{ uploadMonitorScopeText }}</span>
+            </div>
+            <span class="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[8px] font-semibold border shrink-0"
+              :class="uploadMonitorPillClass">
+              {{ uploadMonitorStateText }}
+            </span>
           </div>
-          <button
-            v-if="activeJob.status === 'running' || activeJob.status === 'cancelling' || activeJob.status === 'queued'"
-            @click="stopJob(activeJob)" :disabled="stoppingJobId === activeJob.job_id"
-            :title="stoppingJobId === activeJob.job_id ? t('stopping') : t('stop')"
-            class="w-4 h-4 inline-flex items-center justify-center rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 disabled:opacity-50 border border-amber-300/30 cursor-pointer">
-            <i data-lucide="square" class="w-2 h-2"></i>
-          </button>
-          <span v-else class="w-4 h-4"></span>
+          <div class="flex items-center justify-between text-[8.5px] font-mono text-primary-200/90 leading-none">
+            <span class="truncate min-w-0 pr-2">{{ uploadStatus.fileName }}</span>
+            <span class="shrink-0">{{ uploadMonitorProgress }}%</span>
+          </div>
+          <div class="bg-black/35 h-1 rounded-full overflow-hidden border border-white/10">
+            <div class="h-full transition-all duration-200" :class="uploadMonitorBarClass"
+              :style="{ width: uploadMonitorProgress + '%' }"></div>
+          </div>
         </div>
-        <div class="flex items-center justify-between text-[9px] font-mono text-primary-300/90 leading-none">
-          <span class="text-[11px] font-bold text-primary-200">{{ activeJob.processed_images || 0 }}/{{ activeJob.total_images || 0 }}</span>
-          <span class="text-primary-200">{{ Math.max(0, Math.min(100, Math.round(activeJob.progress || 0))) }}%</span>
+
+        <div v-if="activeJob" class="rounded-lg border border-white/10 bg-black/15 px-2 py-1 flex flex-col gap-1 min-h-0">
+          <div class="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1">
+            <div class="font-mono text-[8.5px] text-primary-300 truncate tracking-wide min-w-0" :title="activeJob.job_id">{{
+              activeJob.job_id }}</div>
+            <div
+                  class="text-[8px] font-semibold px-1.5 py-0.5 rounded bg-black/30 border border-white/10 uppercase tracking-wide"
+                  :class="{
+                    'text-cta-300 border-cta-400/30': activeJob.status==='completed',
+                    'text-cyan-300 border-cyan-400/30': activeJob.status==='cleaned',
+                    'text-sky-300 border-sky-400/30': activeJob.status==='cleaning',
+                    'text-amber-300 border-amber-400/30': activeJob.status==='running' || activeJob.status==='cancelling' || activeJob.status==='queued',
+                    'text-slate-300 border-slate-300/30': activeJob.status==='cancelled' || activeJob.status==='idle',
+                    'text-rose-300 border-rose-400/30': activeJob.status==='failed'
+                  }">
+              {{ formatJobStatusCompact(activeJob.status) }}
+            </div>
+            <button
+              v-if="activeJob.status === 'running' || activeJob.status === 'cancelling' || activeJob.status === 'queued'"
+              @click="stopJob(activeJob)" :disabled="stoppingJobId === activeJob.job_id"
+              :title="stoppingJobId === activeJob.job_id ? t('stopping') : t('stop')"
+              class="w-4 h-4 inline-flex items-center justify-center rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 disabled:opacity-50 border border-amber-300/30 cursor-pointer">
+              <i data-lucide="square" class="w-2 h-2"></i>
+            </button>
+            <span v-else class="w-4 h-4"></span>
+          </div>
+          <div class="flex items-center justify-between text-[8.5px] font-mono text-primary-300/90 leading-none">
+            <span class="text-[10.5px] font-bold text-primary-200">{{ activeJob.processed_images || 0 }}/{{ activeJob.total_images || 0 }}</span>
+            <span class="text-primary-200">{{ Math.max(0, Math.min(100, Math.round(activeJob.progress || 0))) }}%</span>
+          </div>
+          <div class="bg-black/35 h-1 rounded-full overflow-hidden border border-white/10">
+            <div class="h-full transition-all duration-300"
+              :class="(activeJob.status === 'failed' || activeJob.status === 'cancelled') ? 'bg-rose-500' : 'bg-primary-500 shadow-[0_0_10px_rgba(99,102,241,0.8)]'"
+              :style="{ width: Math.max(0, Math.min(100, activeJob.progress || 0)) + '%' }"></div>
+          </div>
+          <p class="text-[8px] text-primary-300/80 font-mono truncate leading-tight">{{ activeJob.message || t('waitingStream') }}
+          </p>
         </div>
-        <div class="bg-black/35 h-1 rounded-full overflow-hidden border border-white/10">
-          <div class="h-full transition-all duration-300"
-            :class="(activeJob.status === 'failed' || activeJob.status === 'cancelled') ? 'bg-rose-500' : 'bg-primary-500 shadow-[0_0_10px_rgba(99,102,241,0.8)]'"
-            :style="{ width: Math.max(0, Math.min(100, activeJob.progress || 0)) + '%' }"></div>
+
+        <div v-if="!uploadMonitorVisible && !activeJob" class="text-[10px] text-primary-400/60 font-mono italic z-10 flex-1 flex items-center">
+          {{ t('noActiveProcess') }}
         </div>
-        <p class="text-[8.5px] text-primary-300/80 font-mono truncate leading-tight">{{ activeJob.message || t('waitingStream') }}
-        </p>
       </div>
-      <div v-else class="text-[10px] text-primary-400/60 font-mono italic z-10 flex-1 flex items-center">{{
-        t('noActiveProcess') }}</div>
     </div>
 
     <!-- Job History & Results Module -->
@@ -967,7 +1051,7 @@
   </main>
   </div>
 
-  <script src="/static/app.js?v=20260307b"></script>
+  <script src="/static/app.js?v=20260307c"></script>
   <script>
     // Initialize icons
     if (window.lucide && typeof window.lucide.createIcons === 'function') {
