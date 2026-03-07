@@ -1505,13 +1505,21 @@ def _collect_job_bundle_files(
             return False
         return bool(rel.parts) and rel.parts[0] in {"_template_prediction_preview", "_template_pasted_preview"}
 
+    def annotation_arcname(path: Path) -> str | None:
+        suffix = path.suffix.lower()
+        if suffix == ".json":
+            return f"json/{path.name}"
+        if suffix == ".xml":
+            return f"xml/{path.name}"
+        return None
+
     def add_path(path: Path) -> None:
         resolved = path.resolve(strict=False)
         if not resolved.exists() or not resolved.is_file():
             return
         if not _is_within(resolved, output_root):
             return
-        arcname = str(resolved.relative_to(output_root))
+        arcname = annotation_arcname(resolved)
         if not arcname or arcname in seen_arcnames:
             return
         seen_arcnames.add(arcname)
@@ -1529,18 +1537,16 @@ def _collect_job_bundle_files(
     for item in raw_results:
         if not isinstance(item, dict):
             continue
-        for key in ("json_path", "xml_path", "prediction_preview_path", "pasted_preview_path"):
+        for key in ("json_path", "xml_path"):
             resolved = resolve_result_file(str(item.get(key) or ""))
             if resolved is None:
                 continue
-            if key in {"json_path", "xml_path"} and is_preview_artifact(resolved):
+            if is_preview_artifact(resolved):
                 remapped = output_root / resolved.name
                 if remapped.exists() and remapped.is_file():
                     resolved = remapped
                 else:
                     continue
-            if key in {"prediction_preview_path", "pasted_preview_path"} and resolved.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
-                continue
             add_path(resolved)
             if resolved.suffix.lower() == ".json":
                 add_path(resolved.with_suffix(".xml"))
@@ -1555,13 +1561,21 @@ def _collect_output_dir_bundle_files(output_dir: Path) -> list[tuple[Path, str]]
     collected: list[tuple[Path, str]] = []
     seen_arcnames: set[str] = set()
 
+    def annotation_arcname(path: Path) -> str | None:
+        suffix = path.suffix.lower()
+        if suffix == ".json":
+            return f"json/{path.name}"
+        if suffix == ".xml":
+            return f"xml/{path.name}"
+        return None
+
     def add_if_file(path: Path) -> None:
         resolved = path.resolve(strict=False)
         if not resolved.exists() or not resolved.is_file():
             return
         if not _is_within(resolved, output_root):
             return
-        arcname = str(resolved.relative_to(output_root))
+        arcname = annotation_arcname(resolved)
         if not arcname or arcname in seen_arcnames:
             return
         seen_arcnames.add(arcname)
@@ -1571,17 +1585,6 @@ def _collect_output_dir_bundle_files(output_dir: Path) -> list[tuple[Path, str]]
         if not path.is_file():
             continue
         if path.suffix.lower() in {".json", ".xml"}:
-            add_if_file(path)
-
-    for folder_name in ("_template_prediction_preview", "_template_pasted_preview"):
-        preview_dir = output_root / folder_name
-        if not preview_dir.exists() or not preview_dir.is_dir():
-            continue
-        for path in sorted(preview_dir.iterdir()):
-            if not path.is_file():
-                continue
-            if path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
-                continue
             add_if_file(path)
 
     return collected
@@ -2920,9 +2923,9 @@ async def download_job_result_zip(job_id: str, current_user: str = Depends(get_c
         if fallback_files:
             file_count = await asyncio.to_thread(_zip_selected_files, bundle_path, fallback_files)
         else:
-            file_count = await asyncio.to_thread(_zip_directory, output_dir, bundle_path)
+            file_count = 0
     if file_count <= 0:
-        raise HTTPException(status_code=400, detail="Output directory has no files to bundle")
+        raise HTTPException(status_code=400, detail="Output directory has no annotation files to bundle")
 
     return FileResponse(
         bundle_path,
