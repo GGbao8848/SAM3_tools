@@ -387,6 +387,7 @@ const app = createApp({
         const manualImportingFromDrop = ref(false);
         const templatePreviewInstances = ref([]);
         const templatePreviewCache = ref({});
+        const hoveredCanvasAnnotationIndex = ref(-1);
 
         // Internal state for canvas drawing
         let imageObj = null;
@@ -422,10 +423,12 @@ const app = createApp({
             if (isPanningCanvas.value) return 'cursor-grabbing';
             if (activeTab.value === 'manual') {
                 if (manualSelectionMode.value === 'single') return 'cursor-crosshair';
+                if (hoveredCanvasAnnotationIndex.value >= 0) return 'cursor-pointer';
                 return canvasImageLoaded.value ? 'cursor-grab' : 'cursor-default';
             }
             if (activeTab.value === 'template' || activeTab.value === 'visual') {
                 if (canvasBoxDrawArmed.value) return 'cursor-crosshair';
+                if (activeTab.value === 'template' && hoveredCanvasAnnotationIndex.value >= 0) return 'cursor-pointer';
                 return canvasImageLoaded.value ? 'cursor-grab' : 'cursor-default';
             }
             return 'cursor-crosshair';
@@ -710,6 +713,7 @@ const app = createApp({
                     activeBox.value = null;
                     templatePreviewInstances.value = [];
                     previewInstances.value = [];
+                    hoveredCanvasAnnotationIndex.value = -1;
                     canvasZoom.value = 1;
                 }
                 selectedTemplates.value = selectedTemplates.value.filter(p => templateAssets.value.some(x => x.path === p));
@@ -753,6 +757,7 @@ const app = createApp({
                 activeBox.value = null;
                 templatePreviewInstances.value = [];
                 previewInstances.value = [];
+                hoveredCanvasAnnotationIndex.value = -1;
                 canvasZoom.value = 1;
                 redrawCanvas();
                 return;
@@ -1004,6 +1009,9 @@ const app = createApp({
         const applyTemplatePreviewInstances = (items, referencePath, options = {}) => {
             const normalized = normalizeTemplateInstanceList(items);
             templatePreviewInstances.value = normalized;
+            if (hoveredCanvasAnnotationIndex.value >= normalized.length) {
+                hoveredCanvasAnnotationIndex.value = -1;
+            }
             const path = String(referencePath || selectedReference.value || '');
             if (options.updateCache !== false && path) {
                 templatePreviewCache.value = {
@@ -1043,6 +1051,7 @@ const app = createApp({
             if (!Number.isInteger(idx) || idx < 0 || idx >= templatePreviewInstances.value.length) return;
             const next = normalizeTemplateInstanceList(templatePreviewInstances.value);
             next.splice(idx, 1);
+            hoveredCanvasAnnotationIndex.value = -1;
             applyTemplatePreviewInstances(next, selectedReference.value, { updateCache: true });
             appendLog(`Template result deleted: #${idx + 1}`, 'ok');
         };
@@ -1092,6 +1101,9 @@ const app = createApp({
             if (manualReplaceIndex.value >= normalized.length) {
                 manualReplaceIndex.value = -1;
             }
+            if (hoveredCanvasAnnotationIndex.value >= normalized.length) {
+                hoveredCanvasAnnotationIndex.value = -1;
+            }
             redrawCanvas();
         };
 
@@ -1104,6 +1116,7 @@ const app = createApp({
             manualSelectionMode.value = 'pan';
             previewInstances.value = [];
             activeBox.value = null;
+            hoveredCanvasAnnotationIndex.value = -1;
             imageObj = null;
             canvasImageLoaded.value = false;
             redrawCanvas();
@@ -1370,6 +1383,7 @@ const app = createApp({
             if (manualSegBusy.value || manualSaveBusy.value) return;
             if (!manualActiveImagePath.value) return;
             if (!Number.isInteger(idx) || idx < 0 || idx >= manualAnnotations.value.length) return;
+            hoveredCanvasAnnotationIndex.value = -1;
 
             const backup = normalizeManualAnnotationList(manualAnnotations.value);
             const next = backup.filter((_, i) => i !== idx);
@@ -1384,6 +1398,26 @@ const app = createApp({
                 appendLog(`Manual instance deleted: #${idx + 1}`, 'ok');
             }
             manualSaveBusy.value = false;
+        };
+
+        const quickDeleteHoveredCanvasAnnotation = () => {
+            const idx = Number(hoveredCanvasAnnotationIndex.value);
+            if (!Number.isInteger(idx) || idx < 0) return false;
+            if (activeTab.value === 'manual') {
+                if (manualSegBusy.value || manualSaveBusy.value) return false;
+                if (idx >= manualAnnotations.value.length) return false;
+                hoveredCanvasAnnotationIndex.value = -1;
+                deleteManualAnnotation(idx);
+                return true;
+            }
+            if (activeTab.value === 'template') {
+                if (previewBusy.value) return false;
+                if (idx >= templatePreviewInstances.value.length) return false;
+                hoveredCanvasAnnotationIndex.value = -1;
+                deleteTemplatePreviewAnnotation(idx);
+                return true;
+            }
+            return false;
         };
 
         const prepareManualReplace = (idx) => {
@@ -1533,7 +1567,12 @@ const app = createApp({
             if (e.metaKey || e.ctrlKey || e.altKey) return;
             if (isEditableElement(e.target)) return;
             const key = String(e.key || '').toLowerCase();
+            const isSpace = key === ' ' || String(e.code || '').toLowerCase() === 'space';
             if (activeTab.value === 'manual') {
+                if (isSpace) {
+                    if (quickDeleteHoveredCanvasAnnotation()) e.preventDefault();
+                    return;
+                }
                 if (key === 'a') {
                     e.preventDefault();
                     goManualPrevImage();
@@ -1573,6 +1612,10 @@ const app = createApp({
             }
 
             if (activeTab.value === 'template' || activeTab.value === 'visual') {
+                if (isSpace && activeTab.value === 'template') {
+                    if (quickDeleteHoveredCanvasAnnotation()) e.preventDefault();
+                    return;
+                }
                 if (key === 'q' || key === 'e') {
                     e.preventDefault();
                     if (!canvasImageLoaded.value) {
@@ -1686,8 +1729,9 @@ const app = createApp({
                 for (let i = 0; i < previewInstances.value.length; i++) {
                     const inst = previewInstances.value[i] || {};
                     const color = palette[i % palette.length];
-                    const stroke = `rgb(${color[0]}, ${color[1]}, ${color[2]})`;
-                    const fill = `rgba(${color[0]}, ${color[1]}, ${color[2]}, 0.22)`;
+                    const isHovered = (activeTab.value === 'manual' || activeTab.value === 'template') && i === hoveredCanvasAnnotationIndex.value;
+                    const stroke = isHovered ? 'rgb(244, 63, 94)' : `rgb(${color[0]}, ${color[1]}, ${color[2]})`;
+                    const fill = isHovered ? 'rgba(244, 63, 94, 0.30)' : `rgba(${color[0]}, ${color[1]}, ${color[2]}, 0.22)`;
                     const seg = Array.isArray(inst.segmentation) ? inst.segmentation : [];
                     if (seg.length >= 3) {
                         ctx.beginPath();
@@ -1702,7 +1746,7 @@ const app = createApp({
                         ctx.fillStyle = fill;
                         ctx.fill();
                         ctx.strokeStyle = stroke;
-                        ctx.lineWidth = 1.5;
+                        ctx.lineWidth = isHovered ? 2.2 : 1.5;
                         ctx.stroke();
                     }
 
@@ -1713,10 +1757,13 @@ const app = createApp({
                         const x2 = Number(box[2]) / canvasScale.x;
                         const y2 = Number(box[3]) / canvasScale.y;
                         ctx.strokeStyle = stroke;
-                        ctx.lineWidth = 1.5;
+                        ctx.lineWidth = isHovered ? 2.2 : 1.5;
+                        if (isHovered) ctx.setLineDash([6, 4]);
                         ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+                        if (isHovered) ctx.setLineDash([]);
                         const score = Number(inst.score || 0);
-                        const text = score > 0 ? score.toFixed(3) : '';
+                        const scoreText = score > 0 ? score.toFixed(3) : '';
+                        const text = isHovered ? (scoreText ? `${scoreText} | Space delete` : 'Space delete') : scoreText;
                         if (text) {
                             ctx.font = '11px monospace';
                             const tw = ctx.measureText(text).width + 8;
@@ -1738,6 +1785,78 @@ const app = createApp({
                     activeBox.value.x2 - activeBox.value.x1,
                     activeBox.value.y2 - activeBox.value.y1
                 );
+            }
+        };
+
+        const pointInPolygon = (x, y, points) => {
+            if (!Array.isArray(points) || points.length < 3) return false;
+            let inside = false;
+            for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+                const xi = Number(points[i][0] || 0);
+                const yi = Number(points[i][1] || 0);
+                const xj = Number(points[j][0] || 0);
+                const yj = Number(points[j][1] || 0);
+                const intersect = ((yi > y) !== (yj > y))
+                    && (x < ((xj - xi) * (y - yi)) / ((yj - yi) || 1e-6) + xi);
+                if (intersect) inside = !inside;
+            }
+            return inside;
+        };
+
+        const findCanvasAnnotationAtPoint = (point) => {
+            if (!point) return -1;
+            if (activeTab.value !== 'manual' && activeTab.value !== 'template') return -1;
+            if (activeTab.value === 'manual' && manualSelectionMode.value === 'single') return -1;
+            const list = Array.isArray(previewInstances.value) ? previewInstances.value : [];
+            if (!list.length) return -1;
+            const px = Number(point.x || 0);
+            const py = Number(point.y || 0);
+            const padding = 4;
+
+            for (let i = list.length - 1; i >= 0; i--) {
+                const inst = list[i] || {};
+                const seg = Array.isArray(inst.segmentation) ? inst.segmentation : [];
+                if (seg.length >= 3) {
+                    const segCanvas = seg.map(pt => [
+                        Number(pt[0] || 0) / canvasScale.x,
+                        Number(pt[1] || 0) / canvasScale.y
+                    ]);
+                    if (pointInPolygon(px, py, segCanvas)) return i;
+                }
+
+                const box = Array.isArray(inst.bbox_xyxy) ? inst.bbox_xyxy : [];
+                if (box.length === 4) {
+                    const x1 = Number(box[0] || 0) / canvasScale.x;
+                    const y1 = Number(box[1] || 0) / canvasScale.y;
+                    const x2 = Number(box[2] || 0) / canvasScale.x;
+                    const y2 = Number(box[3] || 0) / canvasScale.y;
+                    if (px >= (x1 - padding) && px <= (x2 + padding) && py >= (y1 - padding) && py <= (y2 + padding)) {
+                        return i;
+                    }
+                }
+            }
+            return -1;
+        };
+
+        const updateHoveredCanvasAnnotationFromEvent = (e) => {
+            if (!canvasImageLoaded.value || !mainCanvas.value || !e) {
+                if (hoveredCanvasAnnotationIndex.value !== -1) {
+                    hoveredCanvasAnnotationIndex.value = -1;
+                    redrawCanvas();
+                }
+                return;
+            }
+            if (isDrawing.value || isPanningCanvas.value) {
+                if (hoveredCanvasAnnotationIndex.value !== -1) {
+                    hoveredCanvasAnnotationIndex.value = -1;
+                    redrawCanvas();
+                }
+                return;
+            }
+            const idx = findCanvasAnnotationAtPoint(getPointerPos(e));
+            if (idx !== hoveredCanvasAnnotationIndex.value) {
+                hoveredCanvasAnnotationIndex.value = idx;
+                redrawCanvas();
             }
         };
 
@@ -1802,6 +1921,7 @@ const app = createApp({
             canvasPasteArmed.value = true;
             if (!canvasImageLoaded.value) return;
             if (activeTab.value === 'manual' && (manualImageLoading.value || manualSegBusy.value || manualSaveBusy.value)) return;
+            hoveredCanvasAnnotationIndex.value = -1;
             if (activeTab.value === 'manual') {
                 if (manualSelectionMode.value !== 'single') {
                     startCanvasPan(e);
@@ -1829,7 +1949,10 @@ const app = createApp({
                 canvasWrapper.value.scrollTop = panStartPoint.value.top - dy;
                 return;
             }
-            if (!isDrawing.value) return;
+            if (!isDrawing.value) {
+                updateHoveredCanvasAnnotationFromEvent(e);
+                return;
+            }
             const p = getPointerPos(e);
             activeBox.value = {
                 x1: Math.min(startPoint.value.x, p.x),
@@ -1841,6 +1964,10 @@ const app = createApp({
         };
 
         const onCanvasUp = (e) => {
+            if (e?.type === 'pointerleave' && hoveredCanvasAnnotationIndex.value !== -1) {
+                hoveredCanvasAnnotationIndex.value = -1;
+                redrawCanvas();
+            }
             if (isPanningCanvas.value) {
                 isPanningCanvas.value = false;
                 return;
@@ -1870,6 +1997,7 @@ const app = createApp({
 
         const clearBox = () => {
             activeBox.value = null;
+            hoveredCanvasAnnotationIndex.value = -1;
             if (activeTab.value === 'visual') {
                 previewInstances.value = [];
             }
@@ -2444,6 +2572,7 @@ const app = createApp({
         watch(activeTab, (newTab) => {
             activeBox.value = null; // Clear box on tab switch
             previewInstances.value = [];
+            hoveredCanvasAnnotationIndex.value = -1;
             if (newTab !== 'manual') {
                 manualReplaceIndex.value = -1;
                 manualSelectionMode.value = 'pan';
