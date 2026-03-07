@@ -70,6 +70,9 @@ const i18nStrings = {
         datasets: '数据集',
         refresh: '刷新',
         uploadAction: '上传',
+        previewAction: '预览',
+        selectAction: '选择',
+        deselectAction: '取消选择',
         uploadZip: '上传 ZIP 或拖拽到此处',
         datasetsAreaHint: '拖拽 ZIP 到列表或使用上传按钮',
         referenceAreaHint: '拖拽图像到列表或使用上传按钮',
@@ -190,6 +193,9 @@ const i18nStrings = {
         datasets: 'Datasets',
         refresh: 'Refresh',
         uploadAction: 'Upload',
+        previewAction: 'Preview',
+        selectAction: 'Select',
+        deselectAction: 'Deselect',
         uploadZip: 'Upload ZIP or drag here',
         datasetsAreaHint: 'Drop ZIP files into the list or use the upload button',
         referenceAreaHint: 'Drop images into the list or use the upload button',
@@ -376,6 +382,9 @@ const app = createApp({
         const selectedReference = ref('');
         const templateAssets = ref([]);
         const selectedTemplates = ref([]);
+        const canvasPreviewKind = ref('');
+        const canvasPreviewPath = ref('');
+        const templatePendingPreviewPath = ref('');
 
         // Jobs
         const jobs = ref([]);
@@ -442,6 +451,7 @@ const app = createApp({
         const manualImageLoadSeq = ref(0);
         const manualImportingFromDrop = ref(false);
         const manualImportedJobId = ref('');
+        const manualPendingPreferredPath = ref('');
         const manualRefreshBusy = ref(false);
         const manualAutoSyncBusy = ref(false);
         const templatePreviewInstances = ref([]);
@@ -718,6 +728,24 @@ const app = createApp({
             return res.json();
         };
 
+        const setCanvasPreviewSource = (kind = '', path = '') => {
+            canvasPreviewKind.value = String(kind || '').trim();
+            canvasPreviewPath.value = String(path || '').trim();
+        };
+
+        const fetchImageBlobByPath = async (path, options = {}) => {
+            const assetPath = String(path || '').trim();
+            if (!assetPath) throw new Error('Image path is required');
+
+            let url = `/api/files/image?path=${encodeURIComponent(assetPath)}`;
+            const baseDir = String(options.baseDir || '').trim();
+            if (baseDir) url += `&base_dir=${encodeURIComponent(baseDir)}`;
+
+            const res = await fetch(url, { headers: buildAuthHeaders() });
+            if (!res.ok) throw new Error(`Preview fetch failed: HTTP ${res.status}`);
+            return res.blob();
+        };
+
         const clearUploadStatus = () => {
             if (uploadStatusClearTimer) {
                 clearTimeout(uploadStatusClearTimer);
@@ -901,6 +929,7 @@ const app = createApp({
                 selectedDatasets.value = selectedDatasets.value.filter(d => datasets.value.some(x => x.image_dir === d));
                 if (selectedReference.value && !referenceAssets.value.some(x => x.path === selectedReference.value)) {
                     selectedReference.value = '';
+                    setCanvasPreviewSource('', '');
                     canvasImageLoaded.value = false;
                     activeBox.value = null;
                     templatePreviewInstances.value = [];
@@ -943,8 +972,13 @@ const app = createApp({
 
         const selectReference = async (path, options = {}) => {
             const allowToggle = options.toggle !== false;
-            if (allowToggle && selectedReference.value === path) {
+            const isShowingSameReference = (
+                canvasPreviewKind.value === 'reference' &&
+                canvasPreviewPath.value === String(path || '').trim()
+            );
+            if (allowToggle && selectedReference.value === path && isShowingSameReference) {
                 selectedReference.value = '';
+                setCanvasPreviewSource('', '');
                 canvasImageLoaded.value = false;
                 activeBox.value = null;
                 templatePreviewInstances.value = [];
@@ -956,18 +990,16 @@ const app = createApp({
             }
             activeTab.value = 'template';
             selectedReference.value = path;
+            setCanvasPreviewSource('', '');
             activeBox.value = null;
             const cached = templatePreviewCache.value[path] || [];
             applyTemplatePreviewInstances(cached, path, { updateCache: false });
             try {
-                const baseDir = selectedDatasets.value[0] || '';
-                let url = `/api/files/image?path=${encodeURIComponent(path)}`;
-                if (baseDir) url += `&base_dir=${encodeURIComponent(baseDir)}`;
-
-                const res = await fetch(url, { headers: buildAuthHeaders() });
-                if (!res.ok) throw new Error('Preview fetch failed');
-                const blob = await res.blob();
+                const blob = await fetchImageBlobByPath(path, {
+                    baseDir: selectedDatasets.value[0] || ''
+                });
                 await loadBlobIntoCanvas(blob);
+                setCanvasPreviewSource('reference', path);
             } catch (err) {
                 appendLog(`Failed to load reference image: ${err.message}`, 'err');
             }
@@ -1062,6 +1094,63 @@ const app = createApp({
             } else {
                 selectedTemplates.value = [...selectedTemplates.value, path];
             }
+        };
+
+        const loadTemplateAssetPreview = async (assetPath) => {
+            activeBox.value = null;
+            previewInstances.value = [];
+            templatePreviewInstances.value = [];
+            hoveredCanvasAnnotationIndex.value = -1;
+            canvasBoxDrawArmed.value = false;
+
+            try {
+                const blob = await fetchImageBlobByPath(assetPath);
+                await loadBlobIntoCanvas(blob);
+                setCanvasPreviewSource('template', assetPath);
+            } catch (err) {
+                appendLog(`Patch preview failed: ${err.message}`, 'err');
+            }
+        };
+
+        const previewTemplateAsset = async (path) => {
+            const assetPath = String(path || '').trim();
+            if (!assetPath) return;
+
+            if (activeTab.value !== 'template') {
+                templatePendingPreviewPath.value = assetPath;
+                activeTab.value = 'template';
+                return;
+            }
+
+            await loadTemplateAssetPreview(assetPath);
+        };
+
+        const previewDatasetImage = async (datasetDir, imagePath) => {
+            const nextDir = String(datasetDir || '').trim();
+            const nextPath = String(imagePath || '').trim();
+            if (!nextDir || !nextPath) return;
+            if (manualImageLoading.value || manualSegBusy.value || manualSaveBusy.value) return;
+
+            manualImportedJobId.value = '';
+            manualPendingPreferredPath.value = nextPath;
+
+            const reorderedDatasets = [nextDir, ...selectedDatasets.value.filter(dir => dir !== nextDir)];
+            const sameSelection = (
+                reorderedDatasets.length === selectedDatasets.value.length &&
+                reorderedDatasets.every((dir, idx) => dir === selectedDatasets.value[idx])
+            );
+
+            if (!sameSelection) {
+                selectedDatasets.value = reorderedDatasets;
+            }
+
+            if (activeTab.value !== 'manual') {
+                activeTab.value = 'manual';
+                return;
+            }
+
+            if (!sameSelection) return;
+            await loadManualImages({ keepCurrent: false, preferredPath: nextPath });
         };
 
         const getCurrentExampleBox = () => {
@@ -1410,6 +1499,7 @@ const app = createApp({
             previewInstances.value = [];
             activeBox.value = null;
             hoveredCanvasAnnotationIndex.value = -1;
+            setCanvasPreviewSource('', '');
             imageObj = null;
             canvasImageLoaded.value = false;
             redrawCanvas();
@@ -1429,15 +1519,14 @@ const app = createApp({
             manualImageLoadSeq.value = seq;
             manualImageLoading.value = true;
             try {
-                const res = await fetch(`/api/files/image?path=${encodeURIComponent(item.path)}`, { headers: buildAuthHeaders() });
-                if (!res.ok) throw new Error(`Load image failed: HTTP ${res.status}`);
-                const blob = await res.blob();
+                const blob = await fetchImageBlobByPath(item.path);
                 await loadBlobIntoCanvas(blob);
                 if (manualImageLoadSeq.value !== seq) return;
 
                 manualImageIndex.value = idx;
                 manualActiveImagePath.value = item.path;
                 manualActiveImageName.value = item.filename || '';
+                setCanvasPreviewSource('dataset', item.path);
                 manualReplaceIndex.value = -1;
                 manualSelectionMode.value = 'pan';
                 activeBox.value = null;
@@ -1455,7 +1544,9 @@ const app = createApp({
         };
 
         const loadManualImages = async (options = {}) => {
-            const keepCurrent = options.keepCurrent !== false;
+            const preferredPath = String(options.preferredPath || manualPendingPreferredPath.value || '').trim();
+            manualPendingPreferredPath.value = '';
+            const keepCurrent = options.keepCurrent !== false && !preferredPath;
             const datasetDir = selectedDatasets.value[0] || '';
             if (!datasetDir) {
                 manualImages.value = [];
@@ -1516,7 +1607,10 @@ const app = createApp({
                 }
 
                 let targetIndex = 0;
-                if (!datasetChanged && previousPath) {
+                if (preferredPath) {
+                    const found = manualImages.value.findIndex(it => it.path === preferredPath);
+                    if (found >= 0) targetIndex = found;
+                } else if (!datasetChanged && previousPath) {
                     const found = manualImages.value.findIndex(it => it.path === previousPath);
                     if (found >= 0) targetIndex = found;
                 }
@@ -1911,9 +2005,7 @@ const app = createApp({
             manualImageLoadSeq.value = seq;
             manualImageLoading.value = true;
             try {
-                const res = await fetch(`/api/files/image?path=${encodeURIComponent(path)}`, { headers: buildAuthHeaders() });
-                if (!res.ok) throw new Error(`Load image failed: HTTP ${res.status}`);
-                const blob = await res.blob();
+                const blob = await fetchImageBlobByPath(path);
                 await loadBlobIntoCanvas(blob);
                 if (manualImageLoadSeq.value !== seq) return false;
 
@@ -1930,6 +2022,7 @@ const app = createApp({
                 manualImageIndex.value = idx;
                 manualActiveImagePath.value = path;
                 manualActiveImageName.value = filename || list[idx]?.filename || '';
+                setCanvasPreviewSource('dataset', path);
                 manualReplaceIndex.value = -1;
                 manualSelectionMode.value = 'pan';
                 activeBox.value = null;
@@ -2208,6 +2301,10 @@ const app = createApp({
                         appendLog('Load image first', 'warn');
                         return;
                     }
+                    if (activeTab.value === 'template' && canvasPreviewKind.value === 'template') {
+                        appendLog('Patch preview is inspection-only; reopen a reference image to draw boxes', 'warn');
+                        return;
+                    }
                     canvasBoxDrawScope.value = key === 'q' ? 'selected' : 'all';
                     canvasBoxDrawArmed.value = true;
                     appendLog(
@@ -2260,6 +2357,7 @@ const app = createApp({
             if (!file) return;
             try {
                 await loadBlobIntoCanvas(file);
+                setCanvasPreviewSource('', '');
                 activeBox.value = null;
                 previewInstances.value = [];
                 redrawCanvas();
@@ -3189,6 +3287,7 @@ const app = createApp({
             // Clear box if switching to visual -> template or vice versa and source changed
             if (newTab === 'visual') {
                 selectedReference.value = ''; // Detach template ref
+                setCanvasPreviewSource('', '');
                 imageObj = null; canvasImageLoaded.value = false; redrawCanvas();
                 resetCanvasViewport();
                 canvasBoxDrawArmed.value = false;
@@ -3199,7 +3298,11 @@ const app = createApp({
                 imageObj = null; canvasImageLoaded.value = false; redrawCanvas();
                 resetCanvasViewport();
                 canvasBoxDrawArmed.value = false;
-                if (selectedReference.value) {
+                const pendingTemplatePreview = String(templatePendingPreviewPath.value || '').trim();
+                templatePendingPreviewPath.value = '';
+                if (pendingTemplatePreview) {
+                    loadTemplateAssetPreview(pendingTemplatePreview);
+                } else if (selectedReference.value) {
                     selectReference(selectedReference.value, { toggle: false }); // Trigger reload
                 }
             } else if (newTab === 'manual') {
@@ -3231,11 +3334,12 @@ const app = createApp({
             advSettingsOpen,
             isDatasetsOpen, isReferenceOpen, isPatchOpen,
             datasetUploadInput, referenceUploadInput, patchUploadInput, sidebarDropTarget,
+            canvasPreviewKind, canvasPreviewPath,
             authUsername, loggedInUser, saveAuth,
             tabs, activeTab, activeTabLabel,
-            datasets, selectedDatasets, expandedDatasets, handleDatasetUpload, toggleDatasetSelection, toggleDatasetExpand, deleteDataset, refreshStorage, openSidebarUploadDialog, handleSidebarListDragEnter, handleSidebarListDragOver, handleSidebarListDragLeave, handleSidebarListDrop,
+            datasets, selectedDatasets, expandedDatasets, handleDatasetUpload, toggleDatasetSelection, toggleDatasetExpand, deleteDataset, refreshStorage, openSidebarUploadDialog, handleSidebarListDragEnter, handleSidebarListDragOver, handleSidebarListDragLeave, handleSidebarListDrop, previewDatasetImage,
             referenceAssets, selectedReference, selectReference, handleAssetUpload, deleteAsset,
-            templateAssets, selectedTemplates, toggleTemplateSelection,
+            templateAssets, selectedTemplates, toggleTemplateSelection, previewTemplateAsset,
             config,
             jobs, activeJob, resultViewTab, toggleJob, downloadResult, downloadJobResult, deleteJob, stopJob, isDownloading, deletingJobId, stoppingJobId,
             selectedJobIds, selectedJobCount, showJobCheckboxes, isBatchDeleting, allSelectableSelected, isJobSelected, toggleJobSelection, toggleSelectAllJobs, batchDeleteSelectedJobs,
