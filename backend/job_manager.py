@@ -167,6 +167,55 @@ class JobManager:
             job.current_image = None
             job.bump()
 
+    def mark_cleaned(
+        self,
+        job_id: str,
+        message: str = "Job cleaned",
+        results: list[dict[str, Any]] | None = None,
+        processed_images: int | None = None,
+        total_images: int | None = None,
+    ) -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            job.status = "cleaned"
+            job.message = message
+            job.progress = 100.0
+            job.cancel_requested = False
+            job.finished_at = datetime.utcnow()
+            job.current_image = None
+            if processed_images is not None:
+                job.processed_images = max(0, int(processed_images))
+            if total_images is not None:
+                job.total_images = max(0, int(total_images))
+            if isinstance(results, list):
+                job.results = results
+            job.bump()
+
+    def mark_cleaning(
+        self,
+        job_id: str,
+        message: str = "Refreshing cleaned previews",
+        progress: float = 0.0,
+        results: list[dict[str, Any]] | None = None,
+        processed_images: int | None = None,
+        total_images: int | None = None,
+    ) -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            job.status = "cleaning"
+            job.message = message
+            job.progress = max(0.0, min(100.0, float(progress)))
+            job.cancel_requested = False
+            job.current_image = None
+            job.error = None
+            if processed_images is not None:
+                job.processed_images = max(0, int(processed_images))
+            if total_images is not None:
+                job.total_images = max(0, int(total_images))
+            if isinstance(results, list):
+                job.results = results
+            job.bump()
+
     def mark_failed(self, job_id: str, error: str) -> None:
         with self._lock:
             job = self._jobs[job_id]
@@ -186,7 +235,7 @@ class JobManager:
             if owner is not None and job.owner != owner:
                 return False
 
-            if job.status in {"completed", "failed", "cancelled"}:
+            if job.status in {"completed", "cleaned", "failed", "cancelled"}:
                 return False
             if job.cancel_requested:
                 return True

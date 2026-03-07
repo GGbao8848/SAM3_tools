@@ -48,6 +48,7 @@ from backend.schemas import (
     JobBatchDeleteRequest,
     JobBatchDeleteResponse,
     JobCreateResponse,
+    JobRefreshCleanRequest,
     JobStateResponse,
     ManualAnnotationSaveRequest,
     ManualAnnotationSaveResponse,
@@ -776,6 +777,25 @@ def _zip_directory(source_dir: Path, bundle_path: Path) -> int:
     return file_count
 
 
+def _zip_selected_files(bundle_path: Path, file_pairs: list[tuple[Path, str]]) -> int:
+    bundle_path.parent.mkdir(parents=True, exist_ok=True)
+    file_count = 0
+    with zipfile.ZipFile(bundle_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for path, arcname in file_pairs:
+            if not path.exists() or not path.is_file():
+                continue
+            if path.suffix.lower() == ".json":
+                normalized = _build_labelme_bundle_json(path)
+                if normalized is None:
+                    continue
+                zf.writestr(arcname, json.dumps(normalized, ensure_ascii=False, indent=2))
+                file_count += 1
+                continue
+            zf.write(path, arcname=arcname)
+            file_count += 1
+    return file_count
+
+
 def _relative_user_path(username: str, path: Path) -> str:
     user_root = _user_root(username)
     resolved = path.resolve(strict=False)
@@ -996,6 +1016,50 @@ def _manual_output_stem(username: str, source_path: Path) -> str:
     return f"{slug}_{digest}"
 
 
+def _resolve_manual_annotation_paths(
+    username: str,
+    source_path: Path,
+    output_dir: Path,
+    *,
+    preferred_json_path: str | None = None,
+) -> tuple[Path, Path]:
+    preferred = str(preferred_json_path or "").strip()
+    if preferred:
+        preferred_raw = Path(preferred).expanduser()
+        preferred_base_dir = output_dir if (not preferred_raw.is_absolute() and preferred_raw.parent == Path(".")) else None
+        json_path = _resolve_user_path(
+            username,
+            preferred,
+            base_dir=preferred_base_dir,
+            must_exist=False,
+            expect_dir=False,
+        )
+        if json_path.suffix.lower() != ".json":
+            raise HTTPException(status_code=400, detail=f"Expected json annotation file: {json_path.name}")
+        stem_path = json_path.with_suffix("")
+    else:
+        stem_path = output_dir / _manual_output_stem(username, source_path)
+    xml_path = stem_path.with_suffix(".xml")
+    json_path = stem_path.with_suffix(".json")
+    return xml_path, json_path
+
+
+def _cleanup_legacy_manual_annotation_files(
+    username: str,
+    source_path: Path,
+    output_dir: Path,
+    current_json_path: Path,
+) -> None:
+    legacy_stem = output_dir / _manual_output_stem(username, source_path)
+    legacy_json_path = legacy_stem.with_suffix(".json")
+    legacy_xml_path = legacy_stem.with_suffix(".xml")
+    current_json_resolved = current_json_path.resolve(strict=False)
+    if legacy_json_path.resolve(strict=False) == current_json_resolved:
+        return
+    _safe_remove_file(legacy_json_path)
+    _safe_remove_file(legacy_xml_path)
+
+
 def _sanitize_manual_annotations(
     annotations: list[dict[str, Any]] | None,
     image_width: int,
@@ -1122,6 +1186,97 @@ def _extract_annotations_from_json_payload(parsed: Any) -> list[dict[str, Any]]:
     return _labelme_shapes_to_annotations(parsed.get("shapes"))
 
 
+def _annotation_instances_to_labelme_shapes(instances: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    labelme_shapes: list[dict[str, Any]] = []
+    for inst in instances:
+        label = str(inst.get("label") or "object")
+        score = inst.get("score")
+        description = f"score={float(score):.6f}" if isinstance(score, (int, float)) else ""
+
+        seg = inst.get("segmentation")
+        points: list[list[float]] = []
+        shape_type = "polygon"
+        if isinstance(seg, list):
+            points = [
+                [float(pt[0]), float(pt[1])]
+                for pt in seg
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2
+            ]
+
+        if len(points) < 3:
+            bbox = inst.get("bbox_xyxy")
+            if isinstance(bbox, (list, tuple)) and len(bbox) >= 4:
+                x1, y1, x2, y2 = [float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])]
+                points = [[x1, y1], [x2, y2]]
+                shape_type = "rectangle"
+            else:
+                continue
+
+        labelme_shapes.append(
+            {
+                "label": label,
+                "points": points,
+                "group_id": None,
+                "description": description,
+                "shape_type": shape_type,
+                "flags": {},
+            }
+        )
+    return labelme_shapes
+
+
+def _build_labelme_bundle_json(json_path: Path) -> dict[str, Any] | None:
+    try:
+        parsed = json.loads(json_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+
+    image_meta = parsed.get("image") if isinstance(parsed.get("image"), dict) else {}
+    image_name = str(parsed.get("imagePath") or image_meta.get("file_name") or json_path.with_suffix("").name).strip()
+    width_raw = parsed.get("imageWidth")
+    height_raw = parsed.get("imageHeight")
+    if width_raw in (None, ""):
+        width_raw = image_meta.get("width")
+    if height_raw in (None, ""):
+        height_raw = image_meta.get("height")
+
+    try:
+        image_width = int(width_raw or 0)
+    except Exception:
+        image_width = 0
+    try:
+        image_height = int(height_raw or 0)
+    except Exception:
+        image_height = 0
+
+    if isinstance(parsed.get("shapes"), list):
+        payload = dict(parsed)
+        payload["version"] = str(payload.get("version") or "5.0.1")
+        payload["flags"] = payload.get("flags") if isinstance(payload.get("flags"), dict) else {}
+        payload["shapes"] = payload.get("shapes") if isinstance(payload.get("shapes"), list) else []
+        payload["imagePath"] = image_name
+        payload["imageData"] = None
+        payload["imageWidth"] = image_width
+        payload["imageHeight"] = image_height
+        return payload
+
+    instances = _extract_annotations_from_json_payload(parsed)
+    if not instances:
+        return None
+
+    return {
+        "version": "5.0.1",
+        "flags": {},
+        "shapes": _annotation_instances_to_labelme_shapes(instances),
+        "imagePath": image_name,
+        "imageData": None,
+        "imageHeight": image_height,
+        "imageWidth": image_width,
+    }
+
+
 def _write_manual_annotation_files(
     username: str,
     source_path: Path,
@@ -1130,13 +1285,306 @@ def _write_manual_annotation_files(
     image_height: int,
     annotations: list[dict[str, Any]],
     meta: dict[str, Any] | None = None,
+    preferred_json_path: str | None = None,
 ) -> tuple[Path, Path]:
-    output_stem = _manual_output_stem(username, source_path)
-    xml_path = output_dir / f"{output_stem}.xml"
-    json_path = output_dir / f"{output_stem}.json"
+    xml_path, json_path = _resolve_manual_annotation_paths(
+        username,
+        source_path,
+        output_dir,
+        preferred_json_path=preferred_json_path,
+    )
     SAM3SegmentationAPI._write_bbox_xml(xml_path, source_path, image_width, image_height, annotations)
     SAM3SegmentationAPI._write_segmentation_json(json_path, source_path, image_width, image_height, annotations, meta=meta)
+    if preferred_json_path:
+        _cleanup_legacy_manual_annotation_files(username, source_path, output_dir, json_path)
     return xml_path, json_path
+
+
+def _preview_color_by_index(index: int) -> tuple[int, int, int]:
+    palette = [
+        (56, 189, 248),   # sky
+        (34, 197, 94),    # green
+        (251, 146, 60),   # orange
+        (167, 139, 250),  # violet
+        (244, 114, 182),  # pink
+        (250, 204, 21),   # yellow
+        (45, 212, 191),   # teal
+        (248, 113, 113),  # rose
+    ]
+    return palette[int(index) % len(palette)]
+
+
+def _render_prediction_preview_from_annotations(
+    image_bgr: np.ndarray,
+    annotations: list[dict[str, Any]],
+) -> np.ndarray:
+    canvas = image_bgr.copy()
+    overlay = canvas.copy()
+    has_fill = False
+
+    # Pass 1: polygon fill on overlay
+    for idx, ann in enumerate(annotations):
+        seg = ann.get("segmentation")
+        if not isinstance(seg, list) or len(seg) < 3:
+            continue
+        pts: list[list[int]] = []
+        for pt in seg:
+            if not isinstance(pt, (list, tuple)) or len(pt) < 2:
+                continue
+            try:
+                pts.append([int(round(float(pt[0]))), int(round(float(pt[1])))])
+            except Exception:
+                continue
+        if len(pts) < 3:
+            continue
+        color = _preview_color_by_index(idx)
+        contour = np.asarray(pts, dtype=np.int32).reshape(-1, 1, 2)
+        cv2.fillPoly(overlay, [contour], color)
+        has_fill = True
+
+    if has_fill:
+        canvas = cv2.addWeighted(overlay, 0.28, canvas, 0.72, 0.0)
+
+    # Pass 2: bbox + polygon edge + text
+    for idx, ann in enumerate(annotations):
+        color = _preview_color_by_index(idx)
+
+        seg = ann.get("segmentation")
+        if isinstance(seg, list) and len(seg) >= 3:
+            pts: list[list[int]] = []
+            for pt in seg:
+                if not isinstance(pt, (list, tuple)) or len(pt) < 2:
+                    continue
+                try:
+                    pts.append([int(round(float(pt[0]))), int(round(float(pt[1])))])
+                except Exception:
+                    continue
+            if len(pts) >= 3:
+                contour = np.asarray(pts, dtype=np.int32).reshape(-1, 1, 2)
+                cv2.polylines(canvas, [contour], True, color, 1, cv2.LINE_AA)
+
+        bbox = ann.get("bbox_xyxy")
+        if not isinstance(bbox, (list, tuple)) or len(bbox) < 4:
+            continue
+        try:
+            x1, y1, x2, y2 = [int(round(float(v))) for v in bbox[:4]]
+        except Exception:
+            continue
+        cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 2)
+
+        score_val = ann.get("score")
+        try:
+            score_txt = f"{float(score_val):.2f}"
+        except Exception:
+            score_txt = "-"
+        text = f"#{idx + 1} {score_txt}"
+        text_y = y1 - 6 if y1 > 18 else y1 + 14
+        cv2.putText(
+            canvas,
+            text,
+            (x1, text_y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.42,
+            color,
+            1,
+            cv2.LINE_AA,
+        )
+
+    return canvas
+
+
+def _refresh_single_job_result_preview(
+    username: str,
+    output_dir: Path,
+    raw_item: dict[str, Any],
+    *,
+    preview_version: int | None = None,
+) -> tuple[dict[str, Any], bool]:
+    item = dict(raw_item) if isinstance(raw_item, dict) else {}
+    image_path_raw = str(item.get("image_path") or "").strip()
+    if not image_path_raw:
+        return item, False
+
+    try:
+        source_path = _resolve_user_path(username, image_path_raw, must_exist=True, expect_dir=False)
+    except HTTPException:
+        return item, False
+
+    image_bgr = cv2.imread(str(source_path))
+    if image_bgr is None or image_bgr.size == 0:
+        return item, False
+    ih, iw = image_bgr.shape[:2]
+
+    json_path: Path | None = None
+    raw_json_path = str(item.get("json_path") or "").strip()
+    if raw_json_path:
+        try:
+            json_path = _resolve_user_path(username, raw_json_path, must_exist=True, expect_dir=False)
+        except HTTPException:
+            json_path = None
+    if json_path is None:
+        expected_json = output_dir / f"{_manual_output_stem(username, source_path)}.json"
+        if expected_json.exists() and expected_json.is_file():
+            json_path = expected_json
+    if json_path is None:
+        return item, False
+
+    try:
+        parsed = json.loads(json_path.read_text(encoding="utf-8"))
+    except Exception:
+        return item, False
+    raw_annotations = _extract_annotations_from_json_payload(parsed)
+    annotations = _sanitize_manual_annotations(raw_annotations, iw, ih, default_label="object")
+
+    default_preview_dir = output_dir / "_template_prediction_preview"
+    preview_path: Path | None = None
+    raw_preview_path = str(item.get("prediction_preview_path") or "").strip()
+    if raw_preview_path:
+        try:
+            preview_path = _resolve_user_path(username, raw_preview_path, must_exist=False, expect_dir=False)
+        except HTTPException:
+            preview_path = None
+    if preview_path is None:
+        default_preview_dir.mkdir(parents=True, exist_ok=True)
+        preview_path = default_preview_dir / source_path.name
+    else:
+        preview_path.parent.mkdir(parents=True, exist_ok=True)
+
+    preview_img = _render_prediction_preview_from_annotations(image_bgr, annotations)
+    if not cv2.imwrite(str(preview_path), preview_img):
+        return item, False
+
+    item["prediction_preview_path"] = _relative_user_path(username, preview_path)
+    item["num_instances"] = len(annotations)
+    item["preview_version"] = int(preview_version) if preview_version is not None else int(datetime.utcnow().timestamp() * 1000)
+    if not str(item.get("json_path") or "").strip():
+        item["json_path"] = _relative_user_path(username, json_path)
+    if not str(item.get("image_name") or "").strip():
+        item["image_name"] = source_path.name
+    return item, True
+
+
+def _refresh_job_prediction_previews(
+    username: str,
+    output_dir: Path,
+    results: list[dict[str, Any]],
+) -> int:
+    refreshed = 0
+    preview_version = int(datetime.utcnow().timestamp() * 1000)
+    for idx, raw_item in enumerate(results):
+        if not isinstance(raw_item, dict):
+            continue
+        item, ok = _refresh_single_job_result_preview(
+            username,
+            output_dir,
+            raw_item,
+            preview_version=preview_version,
+        )
+        results[idx] = item
+        if ok:
+            refreshed += 1
+    return refreshed
+
+
+def _collect_job_bundle_files(
+    username: str,
+    output_dir: Path,
+    raw_results: Any,
+) -> list[tuple[Path, str]]:
+    if not isinstance(raw_results, list):
+        return []
+
+    output_root = output_dir.resolve(strict=False)
+    seen_arcnames: set[str] = set()
+    collected: list[tuple[Path, str]] = []
+
+    def is_preview_artifact(path: Path) -> bool:
+        try:
+            rel = path.resolve(strict=False).relative_to(output_root)
+        except Exception:
+            return False
+        return bool(rel.parts) and rel.parts[0] in {"_template_prediction_preview", "_template_pasted_preview"}
+
+    def add_path(path: Path) -> None:
+        resolved = path.resolve(strict=False)
+        if not resolved.exists() or not resolved.is_file():
+            return
+        if not _is_within(resolved, output_root):
+            return
+        arcname = str(resolved.relative_to(output_root))
+        if not arcname or arcname in seen_arcnames:
+            return
+        seen_arcnames.add(arcname)
+        collected.append((resolved, arcname))
+
+    def resolve_result_file(raw_path: str) -> Path | None:
+        text = str(raw_path or "").strip()
+        if not text:
+            return None
+        try:
+            return _resolve_user_path(username, text, must_exist=True, expect_dir=False)
+        except HTTPException:
+            return None
+
+    for item in raw_results:
+        if not isinstance(item, dict):
+            continue
+        for key in ("json_path", "xml_path", "prediction_preview_path", "pasted_preview_path"):
+            resolved = resolve_result_file(str(item.get(key) or ""))
+            if resolved is None:
+                continue
+            if key in {"json_path", "xml_path"} and is_preview_artifact(resolved):
+                remapped = output_root / resolved.name
+                if remapped.exists() and remapped.is_file():
+                    resolved = remapped
+                else:
+                    continue
+            if key in {"prediction_preview_path", "pasted_preview_path"} and resolved.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+                continue
+            add_path(resolved)
+            if resolved.suffix.lower() == ".json":
+                add_path(resolved.with_suffix(".xml"))
+            elif resolved.suffix.lower() == ".xml":
+                add_path(resolved.with_suffix(".json"))
+
+    return collected
+
+
+def _collect_output_dir_bundle_files(output_dir: Path) -> list[tuple[Path, str]]:
+    output_root = output_dir.resolve(strict=False)
+    collected: list[tuple[Path, str]] = []
+    seen_arcnames: set[str] = set()
+
+    def add_if_file(path: Path) -> None:
+        resolved = path.resolve(strict=False)
+        if not resolved.exists() or not resolved.is_file():
+            return
+        if not _is_within(resolved, output_root):
+            return
+        arcname = str(resolved.relative_to(output_root))
+        if not arcname or arcname in seen_arcnames:
+            return
+        seen_arcnames.add(arcname)
+        collected.append((resolved, arcname))
+
+    for path in sorted(output_root.iterdir()):
+        if not path.is_file():
+            continue
+        if path.suffix.lower() in {".json", ".xml"}:
+            add_if_file(path)
+
+    for folder_name in ("_template_prediction_preview", "_template_pasted_preview"):
+        preview_dir = output_root / folder_name
+        if not preview_dir.exists() or not preview_dir.is_dir():
+            continue
+        for path in sorted(preview_dir.iterdir()):
+            if not path.is_file():
+                continue
+            if path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+                continue
+            add_if_file(path)
+
+    return collected
 
 
 def _job_history_file(username: str) -> Path:
@@ -2035,6 +2483,7 @@ async def manual_visual_segment(
             "example_bbox_xyxy": prompt_bbox,
             "conf": float(request.conf),
         },
+        preferred_json_path=request.json_path,
     )
 
     return ManualVisualSegmentResponse(
@@ -2102,6 +2551,7 @@ async def manual_segment_all(
             "edited": True,
             "conf": float(request.conf),
         },
+        preferred_json_path=request.json_path,
     )
 
     return ManualAnnotationSaveResponse(
@@ -2145,6 +2595,8 @@ async def manual_load_result(
         if expected_json.exists() and expected_json.is_file():
             json_candidate = expected_json
 
+    response_xml_path: Path | None = None
+    response_json_path: Path | None = None
     if json_candidate is not None:
         if json_candidate.suffix.lower() != ".json":
             raise HTTPException(status_code=400, detail=f"Expected json annotation file: {json_candidate.name}")
@@ -2154,6 +2606,15 @@ async def manual_load_result(
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=400, detail=f"Failed to read annotation json: {exc}") from exc
         raw_annotations = _extract_annotations_from_json_payload(parsed)
+        response_json_path = json_candidate
+        response_xml_path = json_candidate.with_suffix(".xml")
+    else:
+        response_xml_path, response_json_path = _resolve_manual_annotation_paths(
+            current_user,
+            source_path,
+            target_output_dir,
+            preferred_json_path=request.json_path,
+        )
 
     annotations = _sanitize_manual_annotations(raw_annotations, iw, ih, default_label=default_label)
 
@@ -2162,6 +2623,8 @@ async def manual_load_result(
         image_name=source_path.name,
         output_dir=_relative_user_path(current_user, target_output_dir),
         num_instances=len(annotations),
+        xml_path=_relative_user_path(current_user, response_xml_path) if response_xml_path is not None else None,
+        json_path=_relative_user_path(current_user, response_json_path) if response_json_path is not None else None,
         annotations=annotations,
         image_width=int(iw),
         image_height=int(ih),
@@ -2199,6 +2662,7 @@ async def manual_save_annotations(
             "prompt_type": "manual_visual_bbox",
             "edited": True,
         },
+        preferred_json_path=request.json_path,
     )
 
     return ManualAnnotationSaveResponse(
@@ -2212,6 +2676,127 @@ async def manual_save_annotations(
         image_width=int(iw),
         image_height=int(ih),
     )
+
+
+@app.post("/api/jobs/{job_id}/refresh-cleaned", response_model=JobStateResponse)
+async def refresh_job_cleaned_previews(
+    job_id: str,
+    request: JobRefreshCleanRequest | None = None,
+    current_user: str = Depends(get_current_user),
+) -> JobStateResponse:
+    _backfill_job_history_from_outputs(current_user)
+
+    runtime_job = job_manager.get_job(job_id, owner=current_user)
+    if runtime_job is not None:
+        payload: dict[str, Any] = runtime_job.to_dict()
+    else:
+        history_payload = _get_job_history_payload(current_user, job_id)
+        if history_payload is None:
+            raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
+        payload = dict(history_payload)
+
+    status = str(payload.get("status") or "").strip().lower()
+    if status in {"queued", "running", "cancelling"}:
+        raise HTTPException(status_code=400, detail="Job is still running")
+    if status not in {"completed", "cleaned", "cleaning"}:
+        raise HTTPException(status_code=400, detail=f"Job status '{status or 'unknown'}' cannot be cleaned")
+
+    output_dir_raw = str(payload.get("output_dir") or "").strip()
+    if not output_dir_raw:
+        raise HTTPException(status_code=400, detail="Job output directory is empty")
+    output_dir = _resolve_user_path(current_user, output_dir_raw, must_exist=True, expect_dir=True)
+
+    raw_results = payload.get("results")
+    if not isinstance(raw_results, list) or not raw_results:
+        raise HTTPException(status_code=400, detail="No job results to refresh")
+    mutable_results: list[dict[str, Any]] = [dict(item) if isinstance(item, dict) else {} for item in raw_results]
+    if not any(isinstance(item, dict) and item for item in mutable_results):
+        raise HTTPException(status_code=400, detail="No valid job results to refresh")
+
+    req = request or JobRefreshCleanRequest()
+    refreshed_count = 0
+    if req.result_index is not None:
+        idx = int(req.result_index)
+        if idx < 0 or idx >= len(mutable_results):
+            raise HTTPException(status_code=400, detail="result_index out of range")
+        refreshed_item, ok = await asyncio.to_thread(
+            _refresh_single_job_result_preview,
+            current_user,
+            output_dir,
+            mutable_results[idx],
+            preview_version=int(datetime.utcnow().timestamp() * 1000),
+        )
+        mutable_results[idx] = refreshed_item
+        refreshed_count = 1 if ok else 0
+    else:
+        refreshed_count = await asyncio.to_thread(
+            _refresh_job_prediction_previews,
+            current_user,
+            output_dir,
+            mutable_results,
+        )
+
+    if refreshed_count <= 0:
+        raise HTTPException(status_code=400, detail="No refreshable result previews found")
+
+    total = int(req.total) if req.total is not None else len(mutable_results)
+    total = max(1, total)
+    default_processed = int(req.result_index + 1) if req.result_index is not None else refreshed_count
+    processed = int(req.processed) if req.processed is not None else default_processed
+    processed = max(0, min(total, processed))
+
+    if req.finalize is not None:
+        should_finalize = bool(req.finalize)
+    elif req.result_index is None:
+        should_finalize = True
+    else:
+        should_finalize = processed >= total
+
+    progress = 100.0 if should_finalize else max(0.0, min(99.0, float(processed) * 100.0 / float(total)))
+    if should_finalize:
+        message = f"Job cleaned ({processed}/{total} preview refreshed)"
+        next_status = "cleaned"
+    else:
+        message = f"Refreshing previews {processed}/{total}"
+        next_status = "cleaning"
+
+    if runtime_job is not None:
+        if should_finalize:
+            job_manager.mark_cleaned(
+                job_id,
+                message=message,
+                results=mutable_results,
+                processed_images=processed,
+                total_images=total,
+            )
+        else:
+            job_manager.mark_cleaning(
+                job_id,
+                message=message,
+                progress=progress,
+                results=mutable_results,
+                processed_images=processed,
+                total_images=total,
+            )
+        _persist_job_snapshot(job_id)
+        return _job_response(job_id, current_user)
+
+    payload["results"] = mutable_results
+    payload["status"] = next_status
+    payload["message"] = message
+    payload["progress"] = progress
+    payload["processed_images"] = processed
+    payload["total_images"] = total
+    payload["finished_at"] = datetime.utcnow() if should_finalize else None
+    payload["current_image"] = None
+    payload["error"] = None
+    payload["last_event_id"] = int(payload.get("last_event_id") or 0) + 1
+    _upsert_job_history_payload(current_user, payload)
+
+    parsed = _job_payload_to_response(payload)
+    if parsed is None:
+        raise HTTPException(status_code=500, detail="Failed to persist cleaned job state")
+    return parsed
 
 
 @app.get("/api/files/image")
@@ -2299,20 +2884,23 @@ async def download_job_result_zip(job_id: str, current_user: str = Depends(get_c
 
     status = ""
     output_dir_raw: str | None = None
+    raw_results: Any = []
 
     job = job_manager.get_job(job_id, owner=current_user)
     if job is not None:
         status = job.status
         output_dir_raw = job.output_dir
+        raw_results = job.results
     else:
         history_payload = _get_job_history_payload(current_user, job_id)
         if history_payload is None:
             raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
         status = str(history_payload.get("status") or "").strip()
         output_dir_raw = str(history_payload.get("output_dir") or "").strip() or None
+        raw_results = history_payload.get("results")
 
-    if status != "completed":
-        raise HTTPException(status_code=400, detail="Job is not completed yet")
+    if status not in {"completed", "cleaned"}:
+        raise HTTPException(status_code=400, detail="Job is not completed/cleaned yet")
     if not output_dir_raw:
         raise HTTPException(status_code=400, detail="Job output directory is empty")
 
@@ -2324,7 +2912,15 @@ async def download_job_result_zip(job_id: str, current_user: str = Depends(get_c
         expect_dir=False,
     )
 
-    file_count = await asyncio.to_thread(_zip_directory, output_dir, bundle_path)
+    bundle_files = _collect_job_bundle_files(current_user, output_dir, raw_results)
+    if bundle_files:
+        file_count = await asyncio.to_thread(_zip_selected_files, bundle_path, bundle_files)
+    else:
+        fallback_files = _collect_output_dir_bundle_files(output_dir)
+        if fallback_files:
+            file_count = await asyncio.to_thread(_zip_selected_files, bundle_path, fallback_files)
+        else:
+            file_count = await asyncio.to_thread(_zip_directory, output_dir, bundle_path)
     if file_count <= 0:
         raise HTTPException(status_code=400, detail="Output directory has no files to bundle")
 
@@ -2451,7 +3047,7 @@ async def ws_job_progress(websocket: WebSocket, job_id: str) -> None:
                 await websocket.send_json(jsonable_encoder(payload))
                 last_event_id = job.last_event_id
 
-            if job.status in {"completed", "failed", "cancelled"}:
+            if job.status in {"completed", "cleaned", "failed", "cancelled"}:
                 await websocket.close(code=1000)
                 return
 

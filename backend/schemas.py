@@ -122,6 +122,7 @@ class ManualVisualSegmentRequest(BaseModel):
     save_visualization: bool = False
     prompt_label: str = "object"
     output_dir: str | None = None
+    json_path: str | None = None
 
 
 class ManualVisualSegmentResponse(BaseModel):
@@ -144,6 +145,7 @@ class ManualSegmentAllRequest(BaseModel):
     save_visualization: bool = False
     prompt_label: str = "object"
     output_dir: str | None = None
+    json_path: str | None = None
 
 
 class ManualAnnotationSaveRequest(BaseModel):
@@ -151,6 +153,7 @@ class ManualAnnotationSaveRequest(BaseModel):
     annotations: list[dict[str, Any]] = Field(default_factory=list)
     output_dir: str | None = None
     prompt_label: str = "object"
+    json_path: str | None = None
 
 
 class ManualAnnotationSaveResponse(BaseModel):
@@ -177,6 +180,8 @@ class ManualResultLoadResponse(BaseModel):
     image_name: str
     output_dir: str
     num_instances: int
+    xml_path: str | None = None
+    json_path: str | None = None
     annotations: list[dict[str, Any]] = Field(default_factory=list)
     image_width: int = 0
     image_height: int = 0
@@ -220,6 +225,13 @@ class JobStateResponse(BaseModel):
     error: str | None = None
     last_event_id: int = 0
     results: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class JobRefreshCleanRequest(BaseModel):
+    result_index: int | None = Field(default=None, ge=0)
+    processed: int | None = Field(default=None, ge=0)
+    total: int | None = Field(default=None, ge=1)
+    finalize: bool | None = None
 
 
 class AuthInfoResponse(BaseModel):
