@@ -508,11 +508,21 @@ def _job_response(job_id: str, username: str) -> JobStateResponse:
 
     job = job_manager.get_job(job_id, owner=username)
     if job is not None:
-        return JobStateResponse(**job.to_dict())
+        payload = job.to_dict()
+        payload, previews_updated = _ensure_job_payload_result_previews(username, payload)
+        if previews_updated:
+            job.results = payload.get("results") if isinstance(payload.get("results"), list) else job.results
+            _upsert_job_history_payload(username, payload)
+        parsed = _job_payload_to_response(payload)
+        if parsed is not None:
+            return parsed
 
     history_payload = _get_job_history_payload(username, job_id)
     if history_payload is not None:
-        history_item = _job_payload_to_response(history_payload)
+        payload, previews_updated = _ensure_job_payload_result_previews(username, history_payload)
+        if previews_updated:
+            _upsert_job_history_payload(username, payload)
+        history_item = _job_payload_to_response(payload)
         if history_item is not None:
             return history_item
 
@@ -1627,12 +1637,40 @@ def _count_root_annotation_stems(output_dir: Path) -> int:
     return len(stems)
 
 
-def _discover_template_results(username: str, output_dir: Path) -> list[dict[str, Any]]:
+def _read_output_result_json_meta(json_path: Path) -> tuple[str, str]:
+    try:
+        parsed = json.loads(json_path.read_text(encoding="utf-8"))
+    except Exception:
+        return json_path.stem, ""
+
+    image_meta = parsed.get("image") if isinstance(parsed.get("image"), dict) else {}
+    image_name = str(parsed.get("imagePath") or image_meta.get("file_name") or json_path.stem).strip() or json_path.stem
+    image_path = str(image_meta.get("path") or "").strip()
+    return image_name, image_path
+
+
+def _discover_output_results(username: str, output_dir: Path) -> list[dict[str, Any]]:
     pasted_dir = output_dir / "_template_pasted_preview"
     prediction_dir = output_dir / "_template_prediction_preview"
 
-    pasted_map: dict[str, tuple[str, str]] = {}
-    prediction_map: dict[str, tuple[str, str]] = {}
+    root_map: dict[str, dict[str, Any]] = {}
+    try:
+        for file_path in sorted([p for p in output_dir.iterdir() if p.is_file()]):
+            suffix = file_path.suffix.lower()
+            if suffix not in {".json", ".xml"}:
+                continue
+            row = root_map.setdefault(file_path.stem, {})
+            row[f"{suffix[1:]}_path"] = _relative_user_path(username, file_path)
+            if suffix == ".json":
+                image_name, image_path = _read_output_result_json_meta(file_path)
+                row["image_name"] = image_name
+                if image_path:
+                    row["image_path"] = image_path
+    except Exception:
+        root_map = {}
+
+    pasted_map: dict[str, tuple[str | None, str | None]] = {}
+    prediction_map: dict[str, tuple[str | None, str | None]] = {}
 
     if pasted_dir.exists() and pasted_dir.is_dir():
         for file_path in sorted([p for p in pasted_dir.iterdir() if p.is_file()]):
@@ -1646,21 +1684,25 @@ def _discover_template_results(username: str, output_dir: Path) -> list[dict[str
                 continue
             prediction_map[file_path.stem] = (file_path.name, _relative_user_path(username, file_path))
 
-    if not pasted_map and not prediction_map:
+    if not root_map and not pasted_map and not prediction_map:
         return []
 
     results: list[dict[str, Any]] = []
-    for stem in sorted(set(pasted_map.keys()) | set(prediction_map.keys())):
+    all_stems = sorted(set(root_map.keys()) | set(pasted_map.keys()) | set(prediction_map.keys()))
+    for stem in all_stems:
+        base = dict(root_map.get(stem) or {})
         pasted_name, pasted_rel = pasted_map.get(stem, (None, None))
         pred_name, pred_rel = prediction_map.get(stem, (None, None))
-        image_name = pasted_name or pred_name or stem
-        results.append(
-            {
-                "image_name": image_name,
-                "pasted_preview_path": pasted_rel,
-                "prediction_preview_path": pred_rel,
-            }
-        )
+        image_name = str(base.get("image_name") or pasted_name or pred_name or stem).strip() or stem
+        item = {
+            **base,
+            "image_name": image_name,
+        }
+        if pasted_rel:
+            item["pasted_preview_path"] = pasted_rel
+        if pred_rel:
+            item["prediction_preview_path"] = pred_rel
+        results.append(item)
     return results
 
 
@@ -1674,11 +1716,9 @@ def _build_legacy_job_payload(username: str, output_dir: Path) -> dict[str, Any]
 
     job_type = _infer_job_type_from_output_dir(output_dir.name)
     processed_images = _count_root_annotation_stems(output_dir)
-    results: list[dict[str, Any]] = []
-    if job_type == "template_visual":
-        results = _discover_template_results(username, output_dir)
-        if processed_images <= 0:
-            processed_images = len(results)
+    results = _discover_output_results(username, output_dir)
+    if processed_images <= 0 and results:
+        processed_images = len(results)
     if processed_images <= 0:
         processed_images = sum(1 for p in output_dir.rglob("*") if p.is_file() and p.suffix.lower() in {".xml", ".json"})
 
@@ -1729,19 +1769,61 @@ def _discover_legacy_job_payloads(username: str, existing_ids: set[str]) -> dict
     return payloads
 
 
+def _repair_stale_history_payloads(username: str, items: dict[str, dict[str, Any]]) -> bool:
+    changed = False
+    interrupted_at = datetime.utcnow()
+    transitional_statuses = {"queued", "running", "cancelling", "cleaning"}
+
+    for job_id, raw_item in items.items():
+        if not isinstance(raw_item, dict):
+            continue
+        if job_manager.get_job(job_id, owner=username) is not None:
+            continue
+
+        status = str(raw_item.get("status") or "").strip().lower()
+        if status not in transitional_statuses:
+            continue
+
+        processed = max(0, int(raw_item.get("processed_images") or 0))
+        total = max(0, int(raw_item.get("total_images") or 0))
+        progress = float(raw_item.get("progress") or 0.0)
+        if total > 0:
+            progress = max(progress, min(100.0, (processed / total) * 100.0))
+
+        if status == "queued":
+            message = "Queued job was lost after server restart"
+        elif status == "cleaning":
+            message = "Preview refresh interrupted by server restart"
+        else:
+            message = "Job interrupted by server restart"
+
+        raw_item["status"] = "failed"
+        raw_item["message"] = message
+        raw_item["progress"] = max(0.0, min(100.0, progress))
+        raw_item["current_image"] = None
+        raw_item["cancel_requested"] = False
+        raw_item["finished_at"] = raw_item.get("finished_at") or interrupted_at
+        raw_item["error"] = str(raw_item.get("error") or message)
+        changed = True
+
+    return changed
+
+
 def _backfill_job_history_from_outputs(username: str) -> None:
     marker = _job_history_backfill_marker(username)
     with job_history_lock:
-        if marker.exists():
-            return
-
         items = _load_job_history_map(username)
-        discovered = _discover_legacy_job_payloads(username, set(items.keys()))
-        if discovered:
-            items.update(discovered)
-            _save_job_history_map(username, items)
+        changed = _repair_stale_history_payloads(username, items)
 
-        marker.write_text("ok\n", encoding="utf-8")
+        if not marker.exists():
+            discovered = _discover_legacy_job_payloads(username, set(items.keys()))
+            if discovered:
+                items.update(discovered)
+                changed = True
+            marker.write_text("ok\n", encoding="utf-8")
+
+        if changed:
+            _save_job_history_map(username, items)
 
 
 def _parse_datetime_value(value: Any) -> datetime | None:
@@ -1836,6 +1918,54 @@ def _list_job_history_payloads(username: str) -> list[dict[str, Any]]:
         items = list(_load_job_history_map(username).values())
     items.sort(key=_history_sort_key, reverse=True)
     return items
+
+
+def _ensure_job_payload_result_previews(username: str, payload: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    data = dict(payload) if isinstance(payload, dict) else {}
+    results = data.get("results")
+    if not isinstance(results, list) or not results:
+        return data, False
+
+    output_dir_raw = str(data.get("output_dir") or "").strip()
+    if not output_dir_raw:
+        return data, False
+
+    try:
+        output_dir = _resolve_user_path(username, output_dir_raw, must_exist=True, expect_dir=True)
+    except HTTPException:
+        return data, False
+
+    updated_results = list(results)
+    preview_version = int(datetime.utcnow().timestamp() * 1000)
+    changed = False
+    for idx, raw_item in enumerate(updated_results):
+        if not isinstance(raw_item, dict):
+            continue
+
+        has_preview = False
+        raw_preview_path = str(raw_item.get("prediction_preview_path") or "").strip()
+        if raw_preview_path:
+            try:
+                preview_path = _resolve_user_path(username, raw_preview_path, must_exist=True, expect_dir=False)
+                has_preview = preview_path.exists() and preview_path.is_file()
+            except HTTPException:
+                has_preview = False
+        if has_preview:
+            continue
+
+        item, ok = _refresh_single_job_result_preview(
+            username,
+            output_dir,
+            raw_item,
+            preview_version=preview_version,
+        )
+        updated_results[idx] = item
+        if ok:
+            changed = True
+
+    if changed:
+        data["results"] = updated_results
+    return data, changed
 
 
 def _job_payload_to_response(payload: dict[str, Any]) -> JobStateResponse | None:

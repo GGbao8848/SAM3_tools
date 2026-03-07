@@ -62,6 +62,7 @@ def process_text_batch(
         raise ValueError("prompt must not be empty")
     prompt_label = (request.prompt_label or "").strip()
     default_label = prompt_label or (prompts[0] if len(prompts) == 1 else "object")
+    prediction_preview_dir = Path(request.output_dir) / "_template_prediction_preview"
 
     total = len(images)
     processed = skipped = failed = 0
@@ -85,17 +86,23 @@ def process_text_batch(
                 output_stem=image_path.stem,
                 meta={"prompt_type": "text", "prompts": prompts},
             )
-            for item in saved_items:
-                on_result(
-                    {
-                        "image_name": image_path.name,
-                        "image_path": str(image_path),
-                        "xml_path": str(item.xml_path),
-                        "json_path": str(item.json_path),
-                        "num_instances": item.num_instances,
-                        "prompt_type": "text",
-                    }
-                )
+            image_bgr = cv2.imread(str(image_path)) if request.save_result_visualization else None
+            for result_idx, item in enumerate(saved_items):
+                payload = {
+                    "image_name": image_path.name,
+                    "image_path": str(image_path),
+                    "xml_path": str(item.xml_path),
+                    "json_path": str(item.json_path),
+                    "num_instances": item.num_instances,
+                    "prompt_type": "text",
+                }
+                if image_bgr is not None and result_idx < len(results):
+                    prediction_preview_dir.mkdir(parents=True, exist_ok=True)
+                    pred_path = prediction_preview_dir / f"{item.json_path.stem}{image_path.suffix}"
+                    pred_img = _render_prediction_preview(image_bgr.copy(), results[result_idx])
+                    if cv2.imwrite(str(pred_path), pred_img):
+                        payload["prediction_preview_path"] = str(pred_path)
+                on_result(payload)
             processed += 1
         except JobCancelledError:
             raise
@@ -136,6 +143,7 @@ def process_points_batch(
         save_visualization=request.save_visualization,
     )
     points_resolver = PointsResolver.from_request(request)
+    prediction_preview_dir = Path(request.output_dir) / "_template_prediction_preview"
 
     total = len(images)
     processed = skipped = failed = 0
@@ -151,6 +159,7 @@ def process_points_batch(
                 message=f"Running point prompt on {image_path.name}",
             )
             point_items = points_resolver.resolve(image_path)
+            image_bgr = cv2.imread(str(image_path)) if request.save_result_visualization else None
             if not point_items:
                 if request.allow_default_points:
                     skipped += 1
@@ -188,18 +197,23 @@ def process_points_batch(
                         "labels": labels,
                     },
                 )
-                for item in saved_items:
-                    on_result(
-                        {
-                            "image_name": image_path.name,
-                            "image_path": str(image_path),
-                            "target_id": target_id,
-                            "xml_path": str(item.xml_path),
-                            "json_path": str(item.json_path),
-                            "num_instances": item.num_instances,
-                            "prompt_type": "points",
-                        }
-                    )
+                for result_idx, item in enumerate(saved_items):
+                    payload = {
+                        "image_name": image_path.name,
+                        "image_path": str(image_path),
+                        "target_id": target_id,
+                        "xml_path": str(item.xml_path),
+                        "json_path": str(item.json_path),
+                        "num_instances": item.num_instances,
+                        "prompt_type": "points",
+                    }
+                    if image_bgr is not None and result_idx < len(results):
+                        prediction_preview_dir.mkdir(parents=True, exist_ok=True)
+                        pred_path = prediction_preview_dir / f"{item.json_path.stem}{image_path.suffix}"
+                        pred_img = _render_prediction_preview(image_bgr.copy(), results[result_idx])
+                        if cv2.imwrite(str(pred_path), pred_img):
+                            payload["prediction_preview_path"] = str(pred_path)
+                    on_result(payload)
 
             processed += 1
         except JobCancelledError:

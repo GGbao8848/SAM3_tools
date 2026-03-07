@@ -332,9 +332,7 @@ const app = createApp({
         const tabs = [
             { id: 'template', label: 'Template Patch' },
             { id: 'manual', label: 'Manual Annotate' },
-            { id: 'visual', label: 'Single Prompt' },
-            { id: 'text', label: 'Text Prompt' },
-            { id: 'points', label: 'Points Matrix' }
+            { id: 'text', label: 'Text Prompt' }
         ];
         const activeTab = ref('template');
 
@@ -2203,6 +2201,15 @@ const app = createApp({
             ));
         };
 
+        const applyLiveJobUpdate = (detail) => {
+            const detailId = String(detail?.job_id || '').trim();
+            if (!detailId) return;
+            syncJobSummaryFromDetail(detail);
+            if (activeJob.value && String(activeJob.value.job_id || '').trim() === detailId) {
+                activeJob.value = detail;
+            }
+        };
+
         const normalizePathKey = (value) => String(value || '').replace(/\\/g, '/').trim();
 
         const findJobResultIndexByImagePath = (jobDetail, imagePath) => {
@@ -3083,7 +3090,7 @@ const app = createApp({
             ws.onmessage = (e) => {
                 const data = JSON.parse(e.data);
                 if (data && data.job_id) {
-                    activeJob.value = data;
+                    applyLiveJobUpdate(data);
                     if (data.status === 'completed' || data.status === 'cleaned' || data.status === 'failed' || data.status === 'cancelled') {
                         const logType = (data.status === 'completed' || data.status === 'cleaned') ? 'ok' : (data.status === 'cancelled' ? 'warn' : 'err');
                         appendLog(`Job ${data.job_id} -> ${data.status}`, logType);
@@ -3351,12 +3358,14 @@ const app = createApp({
                         const prompts = config.value.prompt.split(',').map(s => s.trim()).filter(Boolean);
                         if (!prompts.length) throw new Error("Enter valid text prompt");
                         payload.prompt = prompts;
+                        payload.save_result_visualization = config.value.save_result_visualization;
                         endpoint = '/api/jobs/text';
                     }
                     else if (mode === 'points') {
                         // Simplified points submission (assume global by default for this new clean UI)
                         payload.global_points = config.value.global_points || [];
                         payload.allow_default_points = true;
+                        payload.save_result_visualization = config.value.save_result_visualization;
                         endpoint = '/api/jobs/points';
                     }
 

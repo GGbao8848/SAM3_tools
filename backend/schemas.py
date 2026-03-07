@@ -21,6 +21,7 @@ class TextBatchRequest(BaseModel):
     half: bool = True
     recursive: bool = False
     save_visualization: bool = False
+    save_result_visualization: bool = False
     image_extensions: list[str] | None = None
     prompt_label: str | None = None
 
@@ -32,6 +33,7 @@ class PointsBatchRequest(BaseModel):
     half: bool = True
     recursive: bool = False
     save_visualization: bool = False
+    save_result_visualization: bool = False
     image_extensions: list[str] | None = None
     global_points: list[PointPrompt] | None = None
     points_file: str | None = None
