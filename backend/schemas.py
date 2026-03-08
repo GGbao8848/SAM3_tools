@@ -142,12 +142,38 @@ class ManualVisualSegmentResponse(BaseModel):
 
 class ManualSegmentAllRequest(BaseModel):
     image_path: str
+    image_dir: str | None = None
+    recursive: bool = False
     conf: float = Field(default=0.25, ge=0.0, le=1.0)
     half: bool = True
     save_visualization: bool = False
     prompt_label: str = "object"
     output_dir: str | None = None
     json_path: str | None = None
+
+
+class ManualAnnotationTaskCreateRequest(BaseModel):
+    image_dirs: list[str] = Field(default_factory=list)
+    recursive: bool = False
+
+
+class ManualAnnotationTaskCreateResponse(BaseModel):
+    job_id: str
+    status: str
+    output_dir: str
+    total_images: int = 0
+    images: list[ManualImageItem] = Field(default_factory=list)
+
+
+class ManualAnnotationTaskStateResponse(BaseModel):
+    job: "JobStateResponse"
+    image_dirs: list[str] = Field(default_factory=list)
+    images: list[ManualImageItem] = Field(default_factory=list)
+    completed_images: list[str] = Field(default_factory=list)
+
+
+class ManualAnnotationTaskProgressRequest(BaseModel):
+    image_path: str
 
 
 class ManualAnnotationSaveRequest(BaseModel):

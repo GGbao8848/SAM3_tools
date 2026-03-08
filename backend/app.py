@@ -50,6 +50,10 @@ from backend.schemas import (
     JobCreateResponse,
     JobRefreshCleanRequest,
     JobStateResponse,
+    ManualAnnotationTaskCreateRequest,
+    ManualAnnotationTaskCreateResponse,
+    ManualAnnotationTaskProgressRequest,
+    ManualAnnotationTaskStateResponse,
     ManualAnnotationSaveRequest,
     ManualAnnotationSaveResponse,
     ManualImageItem,
@@ -222,6 +226,8 @@ async def _job_worker_loop() -> None:
                 await _run_points_job(job_id, request)
             elif job_type == "template_visual":
                 await _run_template_visual_job(job_id, request)
+            elif job_type == "manual_segment_all":
+                await _run_manual_segment_all_job(job_id, request)
             else:
                 job_manager.mark_failed(job_id, f"Unknown job_type: {job_type}")
                 _persist_job_snapshot(job_id)
@@ -572,6 +578,95 @@ def _normalize_template_request(username: str, request: TemplateVisualBatchReque
     return request
 
 
+def _normalize_manual_segment_all_request(username: str, request: ManualSegmentAllRequest) -> ManualSegmentAllRequest:
+    source_path = _resolve_user_path(username, request.image_path, must_exist=True, expect_dir=False)
+    if source_path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"Unsupported image extension: {source_path.suffix.lower()}")
+    if request.image_dir and str(request.image_dir).strip():
+        image_dir = _resolve_input_image_dir(username, str(request.image_dir).strip())
+    else:
+        image_dir = source_path.parent
+    output_dir = _resolve_manual_output_dir(username, request.output_dir)
+    request.image_path = str(source_path)
+    request.image_dir = str(image_dir)
+    request.output_dir = str(output_dir)
+    return request
+
+
+def _manual_segment_all_sync_for_path(
+    username: str,
+    source_path: Path,
+    request: ManualSegmentAllRequest,
+    *,
+    preferred_json_path: str | None = None,
+) -> dict[str, Any]:
+    model_path = DEFAULT_MODEL_PATH
+    if not model_path.exists():
+        raise FileNotFoundError(f"Model not found: {model_path}. Put model at models/sam3.pt")
+    if source_path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"Unsupported image extension: {source_path.suffix.lower()}")
+
+    image_bgr = cv2.imread(str(source_path))
+    if image_bgr is None:
+        raise HTTPException(status_code=400, detail=f"Failed to read image: {source_path}")
+    ih, iw = image_bgr.shape[:2]
+    if iw <= 1 or ih <= 1:
+        raise HTTPException(status_code=400, detail="Invalid source image size")
+
+    target_output_dir = _resolve_manual_output_dir(username, request.output_dir)
+    default_label = str(request.prompt_label or "object").strip() or "object"
+
+    api = SAM3SegmentationAPI(
+        model_path=model_path,
+        output_dir=target_output_dir,
+        conf=float(request.conf),
+        half=bool(request.half),
+        save_visualization=bool(request.save_visualization),
+    )
+    results = api.predict(source=source_path)
+
+    raw_instances = _extract_instances_from_result(results[0] if results else None)
+    seeded_instances = [{**inst, "label": default_label} for inst in raw_instances]
+    annotations = _sanitize_manual_annotations(seeded_instances, iw, ih, default_label=default_label)
+
+    xml_path, json_path = _write_manual_annotation_files(
+        username,
+        source_path=source_path,
+        output_dir=target_output_dir,
+        image_width=iw,
+        image_height=ih,
+        annotations=annotations,
+        meta={
+            "prompt_type": "manual_segment_all",
+            "edited": True,
+            "conf": float(request.conf),
+        },
+        preferred_json_path=preferred_json_path,
+    )
+
+    return {
+        "image_path": source_path,
+        "image_name": source_path.name,
+        "output_dir": target_output_dir,
+        "num_instances": len(annotations),
+        "xml_path": xml_path,
+        "json_path": json_path,
+        "annotations": annotations,
+        "image_width": int(iw),
+        "image_height": int(ih),
+    }
+
+
+def _manual_segment_all_sync(username: str, request: ManualSegmentAllRequest) -> dict[str, Any]:
+    source_path = _resolve_user_path(username, request.image_path, must_exist=True, expect_dir=False)
+    return _manual_segment_all_sync_for_path(
+        username,
+        source_path,
+        request,
+        preferred_json_path=request.json_path,
+    )
+
+
 async def _run_text_job(job_id: str, request: TextBatchRequest) -> None:
     async with job_semaphore:
         should_stop = lambda: job_manager.is_cancel_requested(job_id)
@@ -745,6 +840,148 @@ async def _run_template_visual_job(job_id: str, request: TemplateVisualBatchRequ
             _persist_job_snapshot(job_id)
         except JobCancelledError:
             job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+            _persist_job_snapshot(job_id)
+        except Exception as exc:  # noqa: BLE001
+            if should_stop():
+                job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+            else:
+                job_manager.mark_failed(job_id, str(exc))
+            _persist_job_snapshot(job_id)
+
+
+async def _run_manual_segment_all_job(job_id: str, request: ManualSegmentAllRequest) -> None:
+    async with job_semaphore:
+        should_stop = lambda: job_manager.is_cancel_requested(job_id)
+        try:
+            job = job_manager.get_job(job_id)
+            if job is None:
+                return
+            owner = job.owner
+            source_path = _resolve_user_path(owner, request.image_path, must_exist=True, expect_dir=False)
+            source_name = source_path.name or "manual_image"
+            image_dir_text = str(request.image_dir or "").strip()
+            base_dir = _resolve_input_image_dir(owner, image_dir_text) if image_dir_text else None
+            output_dir = _resolve_manual_output_dir(owner, request.output_dir)
+            output_dir_rel = _relative_user_path(owner, output_dir)
+
+            if should_stop():
+                job_manager.mark_cancelled(job_id, message="Job cancelled before start")
+                _persist_job_snapshot(job_id)
+                return
+
+            images: list[Path] = []
+            used_recursive = bool(request.recursive)
+            if base_dir is not None:
+                images, used_recursive = await asyncio.to_thread(
+                    _collect_images_with_fallback,
+                    base_dir,
+                    bool(request.recursive),
+                    None,
+                )
+            if not images:
+                images = [source_path]
+            else:
+                source_resolved = source_path.resolve(strict=False)
+                for i, img_path in enumerate(images):
+                    if img_path.resolve(strict=False) == source_resolved:
+                        if i > 0:
+                            images = [images[i], *images[:i], *images[i + 1 :]]
+                        break
+
+            total = len(images)
+            job_manager.mark_running(job_id, total_images=total)
+            if used_recursive and not request.recursive:
+                request.recursive = True
+                job_manager.update_job(job_id, message="No top-level images found; switched to recursive scan")
+            _persist_job_snapshot(job_id)
+
+            processed = 0
+            failed = 0
+            for idx, image_path in enumerate(images, start=1):
+                if should_stop():
+                    job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+                    _persist_job_snapshot(job_id)
+                    return
+
+                image_name = image_path.name
+                job_manager.update_job(
+                    job_id,
+                    current_image=image_name,
+                    processed_images=processed,
+                    failed_images=failed,
+                    progress=((idx - 1) / total) * 100.0 if total else 0.0,
+                    message=f"Running manual full-image segmentation on {image_name}",
+                )
+                _persist_job_snapshot(job_id)
+
+                try:
+                    preferred_json_path = None
+                    if total == 1 and image_path.resolve(strict=False) == source_path.resolve(strict=False):
+                        preferred_json_path = request.json_path
+
+                    result = await asyncio.to_thread(
+                        _manual_segment_all_sync_for_path,
+                        owner,
+                        image_path,
+                        request,
+                        preferred_json_path=preferred_json_path,
+                    )
+                    result_payload = {
+                        "image_name": result["image_name"],
+                        "image_path": _relative_user_path(owner, result["image_path"]),
+                        "xml_path": _relative_user_path(owner, result["xml_path"]),
+                        "json_path": _relative_user_path(owner, result["json_path"]),
+                        "num_instances": int(result["num_instances"]),
+                        "prompt_type": "manual_segment_all",
+                        "output_dir": _relative_user_path(owner, result["output_dir"]),
+                    }
+                    job_manager.add_result(job_id, result_payload)
+                    processed += 1
+                except HTTPException as exc:
+                    failed += 1
+                    job_manager.add_result(
+                        job_id,
+                        {
+                            "image_name": image_name,
+                            "image_path": _relative_user_path(owner, image_path),
+                            "error": str(exc.detail or exc),
+                            "prompt_type": "manual_segment_all",
+                            "output_dir": output_dir_rel,
+                        },
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    failed += 1
+                    job_manager.add_result(
+                        job_id,
+                        {
+                            "image_name": image_name,
+                            "image_path": _relative_user_path(owner, image_path),
+                            "error": str(exc),
+                            "prompt_type": "manual_segment_all",
+                            "output_dir": output_dir_rel,
+                        },
+                    )
+                finally:
+                    job_manager.update_job(
+                        job_id,
+                        current_image=image_name,
+                        processed_images=processed,
+                        failed_images=failed,
+                        progress=(idx / total) * 100.0 if total else 100.0,
+                        message=f"Processed {idx}/{total} images",
+                    )
+                    _persist_job_snapshot(job_id)
+
+            if failed > 0:
+                job_manager.mark_completed(job_id, message=f"Manual job completed with {failed} failed images")
+            else:
+                job_manager.mark_completed(job_id, message="Manual job completed")
+            _persist_job_snapshot(job_id)
+        except HTTPException as exc:
+            if should_stop():
+                job_manager.mark_cancelled(job_id, message="Job cancelled by user")
+            else:
+                job_manager.mark_failed(job_id, str(exc.detail or exc))
             _persist_job_snapshot(job_id)
         except Exception as exc:  # noqa: BLE001
             if should_stop():
@@ -1010,6 +1247,62 @@ def _resolve_manual_output_dir(username: str, raw_output_dir: str | None) -> Pat
             create_dir=True,
         )
     return _resolve_user_path(username, "outputs/manual_annotations", expect_dir=True, create_dir=True)
+
+
+def _manual_task_state_path(output_dir: Path) -> Path:
+    return output_dir / "_manual_task_state.json"
+
+
+def _write_manual_task_state(output_dir: Path, payload: dict[str, Any]) -> None:
+    state_path = _manual_task_state_path(output_dir)
+    state_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _read_manual_task_state(output_dir: Path) -> dict[str, Any]:
+    state_path = _manual_task_state_path(output_dir)
+    if not state_path.exists() or not state_path.is_file():
+        raise HTTPException(status_code=404, detail="Manual task state not found")
+    try:
+        payload = json.loads(state_path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"Failed to read manual task state: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=500, detail="Invalid manual task state payload")
+    return payload
+
+
+def _normalize_path_text(value: str | None) -> str:
+    return str(value or "").replace("\\", "/").strip()
+
+
+def _collect_manual_task_images(
+    username: str,
+    image_dirs: list[str],
+    recursive: bool,
+) -> tuple[list[ManualImageItem], list[str]]:
+    ordered_dirs: list[str] = []
+    seen_dirs: set[str] = set()
+    for raw_dir in image_dirs:
+        resolved_dir = _resolve_input_image_dir(username, raw_dir)
+        rel_dir = _relative_user_path(username, resolved_dir)
+        if rel_dir in seen_dirs:
+            continue
+        seen_dirs.add(rel_dir)
+        ordered_dirs.append(rel_dir)
+
+    items: list[ManualImageItem] = []
+    seen_images: set[str] = set()
+    for rel_dir in ordered_dirs:
+        abs_dir = _resolve_input_image_dir(username, rel_dir)
+        images, _used_recursive = _collect_images_with_fallback(abs_dir, bool(recursive), None)
+        for image_path in images:
+            rel_path = _relative_user_path(username, image_path)
+            if rel_path in seen_images:
+                continue
+            seen_images.add(rel_path)
+            items.append(ManualImageItem(path=rel_path, filename=image_path.name))
+
+    return items, ordered_dirs
 
 
 def _manual_output_stem(username: str, source_path: Path) -> str:
@@ -2011,6 +2304,99 @@ def _persist_job_snapshot(job_id: str) -> None:
     _upsert_job_history_payload(job.owner, job.to_dict())
 
 
+_JOB_FIELD_MISSING = object()
+
+
+def _set_job_fields(
+    username: str,
+    job_id: str,
+    *,
+    status: Any = _JOB_FIELD_MISSING,
+    message: Any = _JOB_FIELD_MISSING,
+    current_image: Any = _JOB_FIELD_MISSING,
+    processed_images: Any = _JOB_FIELD_MISSING,
+    total_images: Any = _JOB_FIELD_MISSING,
+    skipped_images: Any = _JOB_FIELD_MISSING,
+    failed_images: Any = _JOB_FIELD_MISSING,
+    progress: Any = _JOB_FIELD_MISSING,
+    error: Any = _JOB_FIELD_MISSING,
+    finished_at: Any = _JOB_FIELD_MISSING,
+    started_at: Any = _JOB_FIELD_MISSING,
+    cancel_requested: Any = _JOB_FIELD_MISSING,
+) -> JobStateResponse:
+    runtime_job = job_manager.get_job(job_id, owner=username)
+    update_kwargs = {}
+    payload_updates = {}
+    for key, value in {
+        "status": status,
+        "message": message,
+        "current_image": current_image,
+        "processed_images": processed_images,
+        "total_images": total_images,
+        "skipped_images": skipped_images,
+        "failed_images": failed_images,
+        "progress": progress,
+        "error": error,
+        "finished_at": finished_at,
+        "started_at": started_at,
+        "cancel_requested": cancel_requested,
+    }.items():
+        if value is _JOB_FIELD_MISSING:
+            continue
+        update_kwargs[key] = value
+        payload_updates[key] = value
+
+    if runtime_job is not None:
+        job_manager.update_job(job_id, **update_kwargs)
+        _persist_job_snapshot(job_id)
+        return _job_response(job_id, username)
+
+    history_payload = _get_job_history_payload(username, job_id)
+    if history_payload is None:
+        raise HTTPException(status_code=404, detail=f"job not found: {job_id}")
+
+    next_payload = dict(history_payload)
+    next_payload.update(payload_updates)
+    _upsert_job_history_payload(username, next_payload)
+    return _job_response(job_id, username)
+
+
+def _manual_task_job_state(job_id: str, username: str) -> tuple[JobStateResponse, Path, dict[str, Any]]:
+    job = _job_response(job_id, username)
+    if job.job_type != "manual_annotation":
+        raise HTTPException(status_code=400, detail="Job is not a manual annotation task")
+    if not job.output_dir:
+        raise HTTPException(status_code=400, detail="Manual annotation task has no output directory")
+    output_dir = _resolve_user_path(username, job.output_dir, must_exist=True, expect_dir=True)
+    session = _read_manual_task_state(output_dir)
+    return job, output_dir, session
+
+
+def _find_active_manual_annotation_task(username: str) -> JobStateResponse | None:
+    merged: dict[str, dict[str, Any]] = {}
+    for item in _list_job_history_payloads(username):
+        job_id = str(item.get("job_id") or "").strip()
+        if job_id:
+            merged[job_id] = item
+    for item in job_manager.list_jobs(owner=username):
+        job_id = str(item.get("job_id") or "").strip()
+        if job_id:
+            merged[job_id] = item
+
+    candidates: list[JobStateResponse] = []
+    for payload in merged.values():
+        parsed = _job_payload_to_response(payload)
+        if parsed is None:
+            continue
+        if parsed.job_type != "manual_annotation" or parsed.status != "annotating":
+            continue
+        candidates.append(parsed)
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item.created_at, reverse=True)
+    return candidates[0]
+
+
 def _collect_images_with_fallback(
     image_dir: str | Path,
     recursive: bool,
@@ -2278,6 +2664,158 @@ async def upload_image_file(
     )
 
 
+@app.post("/api/jobs/manual-annotation", response_model=ManualAnnotationTaskCreateResponse)
+async def create_manual_annotation_task(
+    request: ManualAnnotationTaskCreateRequest,
+    current_user: str = Depends(get_current_user),
+) -> ManualAnnotationTaskCreateResponse:
+    active_task = _find_active_manual_annotation_task(current_user)
+    if active_task is not None:
+        raise HTTPException(status_code=400, detail=f"Active manual annotation task exists: {active_task.job_id}")
+
+    raw_dirs = [str(item or "").strip() for item in request.image_dirs]
+    image_dirs = [item for item in raw_dirs if item]
+    if not image_dirs:
+        raise HTTPException(status_code=400, detail="image_dirs must not be empty")
+
+    images, ordered_dirs = _collect_manual_task_images(current_user, image_dirs, bool(request.recursive))
+    if not images:
+        raise HTTPException(status_code=400, detail="No images found in selected datasets")
+
+    output_dir = _resolve_output_dir(current_user, None, fallback_name=f"manual_annotation_{uuid4().hex[:8]}")
+    output_dir_rel = _relative_user_path(current_user, output_dir)
+    primary_dir = ordered_dirs[0] if ordered_dirs else None
+    job = job_manager.create_job(
+        job_type="manual_annotation",
+        output_dir=output_dir_rel,
+        owner=current_user,
+        image_dir=primary_dir,
+        conf=None,
+    )
+    first_image_name = images[0].filename if images else None
+    job_manager.mark_annotating(
+        job.job_id,
+        total_images=len(images),
+        processed_images=0,
+        progress=0.0,
+        message=f"Annotating 0/{len(images)} images",
+        current_image=first_image_name,
+    )
+    _write_manual_task_state(
+        output_dir,
+        {
+            "job_id": job.job_id,
+            "image_dirs": ordered_dirs,
+            "recursive": bool(request.recursive),
+            "images": [item.dict() for item in images],
+            "completed_images": [],
+        },
+    )
+    _persist_job_snapshot(job.job_id)
+    return ManualAnnotationTaskCreateResponse(
+        job_id=job.job_id,
+        status="annotating",
+        output_dir=output_dir_rel,
+        total_images=len(images),
+        images=images,
+    )
+
+
+@app.get("/api/jobs/{job_id}/manual-state", response_model=ManualAnnotationTaskStateResponse)
+def get_manual_annotation_task_state(job_id: str, current_user: str = Depends(get_current_user)) -> ManualAnnotationTaskStateResponse:
+    job, _output_dir, session = _manual_task_job_state(job_id, current_user)
+    images = [ManualImageItem(**item) for item in session.get("images") or [] if isinstance(item, dict)]
+    image_dirs = [_normalize_path_text(item) for item in (session.get("image_dirs") or []) if _normalize_path_text(item)]
+    completed_images = [
+        _normalize_path_text(item)
+        for item in (session.get("completed_images") or [])
+        if _normalize_path_text(item)
+    ]
+    return ManualAnnotationTaskStateResponse(job=job, image_dirs=image_dirs, images=images, completed_images=completed_images)
+
+
+@app.post("/api/jobs/{job_id}/manual-progress", response_model=JobStateResponse)
+def sync_manual_annotation_task_progress(
+    job_id: str,
+    request: ManualAnnotationTaskProgressRequest,
+    current_user: str = Depends(get_current_user),
+) -> JobStateResponse:
+    job, output_dir, session = _manual_task_job_state(job_id, current_user)
+    if job.status != "annotating":
+        return job
+
+    image_path = _normalize_path_text(request.image_path)
+    if not image_path:
+        raise HTTPException(status_code=400, detail="image_path must not be empty")
+
+    valid_images = {
+        _normalize_path_text(item.get("path"))
+        for item in (session.get("images") or [])
+        if isinstance(item, dict)
+    }
+    if image_path not in valid_images:
+        raise HTTPException(status_code=400, detail="image_path is not in this manual task")
+
+    completed = {
+        _normalize_path_text(item)
+        for item in (session.get("completed_images") or [])
+        if _normalize_path_text(item)
+    }
+    completed.add(image_path)
+    session["completed_images"] = sorted(completed)
+    _write_manual_task_state(output_dir, session)
+
+    total = len(valid_images)
+    processed = len(completed)
+    progress = (processed * 100.0 / total) if total else 0.0
+    current_image = Path(image_path).name
+    return _set_job_fields(
+        current_user,
+        job_id,
+        status="annotating",
+        message=f"Annotating {processed}/{total} images",
+        current_image=current_image,
+        processed_images=processed,
+        total_images=total,
+        progress=progress,
+        error=None,
+        cancel_requested=False,
+    )
+
+
+@app.post("/api/jobs/{job_id}/manual-complete", response_model=JobStateResponse)
+def complete_manual_annotation_task(job_id: str, current_user: str = Depends(get_current_user)) -> JobStateResponse:
+    _job, output_dir, session = _manual_task_job_state(job_id, current_user)
+    valid_images = {
+        _normalize_path_text(item.get("path"))
+        for item in (session.get("images") or [])
+        if isinstance(item, dict)
+    }
+    completed = {
+        _normalize_path_text(item)
+        for item in (session.get("completed_images") or [])
+        if _normalize_path_text(item)
+    }
+    session["completed_images"] = sorted(completed)
+    _write_manual_task_state(output_dir, session)
+
+    total = len(valid_images)
+    processed = len(completed)
+    return _set_job_fields(
+        current_user,
+        job_id,
+        status="completed",
+        message=f"Manual annotation completed ({processed}/{total})",
+        current_image=None,
+        processed_images=processed,
+        total_images=total,
+        progress=100.0,
+        error=None,
+        cancel_requested=False,
+        finished_at=datetime.utcnow(),
+    )
+
+
 @app.post("/api/jobs/text", response_model=JobCreateResponse)
 async def create_text_job(request: TextBatchRequest, current_user: str = Depends(get_current_user)) -> JobCreateResponse:
     request = _normalize_text_request(current_user, request)
@@ -2364,6 +2902,26 @@ async def create_template_visual_job(
         conf=float(request.conf),
     )
     await job_queue.put((job.job_id, "template_visual", request))
+    job_manager.update_job(job.job_id, message=f"Job queued (position: {job_queue.qsize()})")
+    _persist_job_snapshot(job.job_id)
+    return JobCreateResponse(job_id=job.job_id, status=job.status)
+
+
+@app.post("/api/jobs/manual-segment-all", response_model=JobCreateResponse)
+async def create_manual_segment_all_job(
+    request: ManualSegmentAllRequest,
+    current_user: str = Depends(get_current_user),
+) -> JobCreateResponse:
+    request = _normalize_manual_segment_all_request(current_user, request)
+    source_path = Path(request.image_path)
+    job = job_manager.create_job(
+        job_type="manual_segment_all",
+        output_dir=request.output_dir,
+        owner=current_user,
+        image_dir=str(request.image_dir or source_path.parent),
+        conf=float(request.conf),
+    )
+    await job_queue.put((job.job_id, "manual_segment_all", request))
     job_manager.update_job(job.job_id, message=f"Job queued (position: {job_queue.qsize()})")
     _persist_job_snapshot(job.job_id)
     return JobCreateResponse(job_id=job.job_id, status=job.status)
@@ -2638,65 +3196,23 @@ async def manual_segment_all(
     request: ManualSegmentAllRequest,
     current_user: str = Depends(get_current_user),
 ) -> ManualAnnotationSaveResponse:
-    model_path = DEFAULT_MODEL_PATH
-    if not model_path.exists():
-        raise HTTPException(status_code=500, detail=f"Model not found: {model_path}. Put model at models/sam3.pt")
-
-    source_path = _resolve_user_path(current_user, request.image_path, must_exist=True, expect_dir=False)
-    if source_path.suffix.lower() not in DEFAULT_IMAGE_EXTENSIONS:
-        raise HTTPException(status_code=400, detail=f"Unsupported image extension: {source_path.suffix.lower()}")
-
-    image_bgr = await asyncio.to_thread(cv2.imread, str(source_path))
-    if image_bgr is None:
-        raise HTTPException(status_code=400, detail=f"Failed to read image: {source_path}")
-    ih, iw = image_bgr.shape[:2]
-    if iw <= 1 or ih <= 1:
-        raise HTTPException(status_code=400, detail="Invalid source image size")
-
-    target_output_dir = _resolve_manual_output_dir(current_user, request.output_dir)
-    default_label = str(request.prompt_label or "object").strip() or "object"
-
-    api = SAM3SegmentationAPI(
-        model_path=model_path,
-        output_dir=target_output_dir,
-        conf=float(request.conf),
-        half=bool(request.half),
-        save_visualization=bool(request.save_visualization),
-    )
     try:
-        results = await asyncio.to_thread(api.predict, source=source_path)
+        result = await asyncio.to_thread(_manual_segment_all_sync, current_user, request)
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    raw_instances = _extract_instances_from_result(results[0] if results else None)
-    seeded_instances = [{**inst, "label": default_label} for inst in raw_instances]
-    annotations = _sanitize_manual_annotations(seeded_instances, iw, ih, default_label=default_label)
-
-    xml_path, json_path = _write_manual_annotation_files(
-        current_user,
-        source_path=source_path,
-        output_dir=target_output_dir,
-        image_width=iw,
-        image_height=ih,
-        annotations=annotations,
-        meta={
-            "prompt_type": "manual_segment_all",
-            "edited": True,
-            "conf": float(request.conf),
-        },
-        preferred_json_path=request.json_path,
-    )
-
     return ManualAnnotationSaveResponse(
-        image_path=_relative_user_path(current_user, source_path),
-        image_name=source_path.name,
-        output_dir=_relative_user_path(current_user, target_output_dir),
-        num_instances=len(annotations),
-        xml_path=_relative_user_path(current_user, xml_path),
-        json_path=_relative_user_path(current_user, json_path),
-        annotations=annotations,
-        image_width=int(iw),
-        image_height=int(ih),
+        image_path=_relative_user_path(current_user, result["image_path"]),
+        image_name=result["image_name"],
+        output_dir=_relative_user_path(current_user, result["output_dir"]),
+        num_instances=int(result["num_instances"]),
+        xml_path=_relative_user_path(current_user, result["xml_path"]),
+        json_path=_relative_user_path(current_user, result["json_path"]),
+        annotations=result["annotations"],
+        image_width=int(result["image_width"]),
+        image_height=int(result["image_height"]),
     )
 
 
@@ -3074,7 +3590,7 @@ def delete_job(
     _backfill_job_history_from_outputs(current_user)
 
     runtime_job = job_manager.get_job(job_id, owner=current_user)
-    if runtime_job is not None and runtime_job.status in {"running", "cancelling"}:
+    if runtime_job is not None and runtime_job.status in {"running", "cancelling", "annotating"}:
         raise HTTPException(status_code=400, detail="Running job cannot be deleted")
 
     output_dir_raw = runtime_job.output_dir if runtime_job is not None else None
@@ -3127,7 +3643,7 @@ def batch_delete_jobs(
 
     for job_id in job_ids:
         runtime_job = job_manager.get_job(job_id, owner=current_user)
-        if runtime_job is not None and runtime_job.status in {"running", "cancelling"}:
+        if runtime_job is not None and runtime_job.status in {"running", "cancelling", "annotating"}:
             blocked_job_ids.append(job_id)
             continue
 

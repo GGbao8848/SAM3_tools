@@ -133,22 +133,26 @@ const i18nStrings = {
         runCurrent: '分割当前图像',
         manualMode: '手动标注',
         manualLoadingImages: '加载图像列表中...',
-        manualNoImages: '当前数据集中无图像',
-        manualDrawHint: 'Q 键框选单目标，E 键按阈值分割全图；鼠标拖拽可平移',
+        manualNoImages: '当前任务或所选数据集中无图像',
+        manualDrawHint: 'Q 键框选单目标，E 键创建或完成手动标注任务；鼠标拖拽可平移',
         manualPrev: '上一张',
         manualNext: '下一张',
         manualResultList: '分割结果',
         manualAutoSegmenting: '自动分割中...',
-        manualRunAll: '全图分割',
+        manualCreatingTask: '创建任务中...',
+        manualFinishingTask: '完成标注中...',
+        manualCreateTask: '创建手动标注任务',
+        manualFinishTask: '完成标注',
+        manualResumeTask: '继续标注',
         manualQuickConf: '快速阈值',
-        manualShortcutHint: 'Q 单目标 | E 全图 | R 刷新结果 | 鼠标拖拽平移',
+        manualShortcutHint: 'Q 单目标 | E 创建/完成任务 | R 刷新结果 | 鼠标拖拽平移',
         manualPanMode: '平移',
         manualSingleMode: '单目标',
         manualDelete: '删除',
         manualReplace: '改',
         manualReplaceCancel: '取消改',
         manualReplaceHint: '已选择替换目标，框选后将替换该实例',
-        manualDatasetHint: '手动标注仅使用首个已选数据集',
+        manualDatasetHint: '手动标注任务支持当前选中的一个或多个数据集',
         manualDropHint: '可将任务历史结果拖拽到画布继续编辑',
         manualImport: '导入清洗',
         manualImportAll: '导入全部',
@@ -179,6 +183,7 @@ const i18nStrings = {
         stopJob: '停止任务',
         downloadZip: '下载 ZIP',
         deleteRecord: '删除记录',
+        annotating: '标注中',
         pastedPreview: '中间贴图',
         predictionResult: '预测结果',
         processing: '处理中...',
@@ -256,22 +261,26 @@ const i18nStrings = {
         runCurrent: 'Segment Current',
         manualMode: 'Manual Annotate',
         manualLoadingImages: 'Loading image list...',
-        manualNoImages: 'No images in current dataset',
-        manualDrawHint: 'Press Q to box one target, E to segment all by threshold; drag mouse to pan',
+        manualNoImages: 'No images in current task or selected datasets',
+        manualDrawHint: 'Press Q for single target, E to create or finish a manual annotation task; drag mouse to pan',
         manualPrev: 'Prev',
         manualNext: 'Next',
         manualResultList: 'Results',
         manualAutoSegmenting: 'Auto segmenting...',
-        manualRunAll: 'Segment All',
+        manualCreatingTask: 'Creating task...',
+        manualFinishingTask: 'Finishing...',
+        manualCreateTask: 'Create Manual Task',
+        manualFinishTask: 'Finish Annotation',
+        manualResumeTask: 'Resume',
         manualQuickConf: 'Quick Conf',
-        manualShortcutHint: 'Q Single | E All | R Refresh | Drag to Pan',
+        manualShortcutHint: 'Q Single | E Create/Finish | R Refresh | Drag to Pan',
         manualPanMode: 'Pan',
         manualSingleMode: 'Single',
         manualDelete: 'Delete',
         manualReplace: 'Replace',
         manualReplaceCancel: 'Cancel',
         manualReplaceHint: 'Replace target selected, draw a box to update it',
-        manualDatasetHint: 'Manual mode uses the first selected dataset only',
+        manualDatasetHint: 'Manual annotation tasks support one or more selected datasets',
         manualDropHint: 'Drag completed result to canvas for editing',
         manualImport: 'Import',
         manualImportAll: 'Import All',
@@ -302,6 +311,7 @@ const i18nStrings = {
         stopJob: 'Stop Job',
         downloadZip: 'Download ZIP',
         deleteRecord: 'Delete Record',
+        annotating: 'Annotating',
         pastedPreview: 'Pasted Preview',
         predictionResult: 'Prediction',
         processing: 'Processing...',
@@ -442,6 +452,7 @@ const app = createApp({
         const manualImageIndex = ref(-1);
         const manualImageLoading = ref(false);
         const manualSegBusy = ref(false);
+        const manualCreateJobBusy = ref(false);
         const manualSaveBusy = ref(false);
         const manualAnnotations = ref([]);
         const manualReplaceIndex = ref(-1);
@@ -457,6 +468,9 @@ const app = createApp({
         const manualImageLoadSeq = ref(0);
         const manualImportingFromDrop = ref(false);
         const manualImportedJobId = ref('');
+        const manualTaskJobId = ref('');
+        const manualTaskImageDirs = ref([]);
+        const manualTaskCompletedImages = ref([]);
         const manualPendingPreferredPath = ref('');
         const manualRefreshBusy = ref(false);
         const manualAutoSyncBusy = ref(false);
@@ -624,10 +638,30 @@ const app = createApp({
             manualImageIndex.value >= 0 &&
             manualImageIndex.value < manualImages.value.length - 1
         ));
+        const manualTaskCompletedCount = computed(() => manualTaskCompletedImages.value.length);
+        const activeManualAnnotationJobId = computed(() => {
+            const loadedJobId = String(manualTaskJobId.value || '').trim();
+            if (loadedJobId) {
+                const loadedJob = jobs.value.find(job => String(job?.job_id || '').trim() === loadedJobId);
+                if (
+                    loadedJob &&
+                    String(loadedJob.job_type || '').trim().toLowerCase() === 'manual_annotation' &&
+                    String(loadedJob.status || '').trim().toLowerCase() === 'annotating'
+                ) {
+                    return loadedJobId;
+                }
+            }
+            const activeJob = jobs.value.find((job) => (
+                String(job?.job_type || '').trim().toLowerCase() === 'manual_annotation' &&
+                String(job?.status || '').trim().toLowerCase() === 'annotating'
+            ));
+            return String(activeJob?.job_id || '').trim();
+        });
+        const manualTaskInProgress = computed(() => !!activeManualAnnotationJobId.value);
         const selectedJobCount = computed(() => selectedJobIds.value.length);
         const showJobCheckboxes = computed(() => showJobSelection.value || selectedJobCount.value > 0);
         const selectableJobIds = computed(() => jobs.value
-            .filter(j => j && j.job_id && j.status !== 'running' && j.status !== 'cancelling')
+            .filter(j => j && j.job_id && j.status !== 'running' && j.status !== 'cancelling' && j.status !== 'annotating')
             .map(j => j.job_id));
         const allSelectableSelected = computed(() => {
             if (!selectableJobIds.value.length) return false;
@@ -664,6 +698,26 @@ const app = createApp({
             if (scope === 'dataset') return 'text-sky-200 border-sky-300/30 bg-sky-500/15';
             if (scope === 'reference') return 'text-emerald-200 border-emerald-300/30 bg-emerald-500/15';
             return 'text-amber-200 border-amber-300/30 bg-amber-500/15';
+        });
+        const monitorJobStatuses = new Set(['queued', 'running', 'cancelling', 'cleaning', 'annotating']);
+        const monitorJobs = computed(() => {
+            const merged = new Map();
+            const pushIfActive = (job) => {
+                const jobId = String(job?.job_id || '').trim();
+                if (!jobId) return;
+                const status = String(job?.status || '').trim().toLowerCase();
+                if (!monitorJobStatuses.has(status)) return;
+                merged.set(jobId, job);
+            };
+            for (const job of jobs.value) pushIfActive(job);
+            pushIfActive(activeJob.value);
+            return [...merged.values()]
+                .sort((a, b) => {
+                    const ta = new Date(a?.created_at || 0).getTime();
+                    const tb = new Date(b?.created_at || 0).getTime();
+                    return tb - ta;
+                })
+                .slice(0, 4);
         });
         const modelStatusText = computed(() => {
             const state = String(modelStatus.value?.state || '').toLowerCase();
@@ -753,6 +807,8 @@ const app = createApp({
                 template_visual: '模板',
                 text: '文本',
                 points: '点位',
+                manual_annotation: '手标',
+                manual_segment_all: '手动',
                 visual_oneshot: '单图',
                 unknown: '任务'
             };
@@ -760,6 +816,8 @@ const app = createApp({
                 template_visual: 'Template',
                 text: 'Text',
                 points: 'Points',
+                manual_annotation: 'Manual',
+                manual_segment_all: 'Manual',
                 visual_oneshot: 'OneShot',
                 unknown: 'Task'
             };
@@ -773,6 +831,7 @@ const app = createApp({
                 completed: '完成',
                 cleaned: '已清洗',
                 cleaning: '清洗中',
+                annotating: '标注中',
                 running: '运行',
                 queued: '排队',
                 cancelling: '停止中',
@@ -783,6 +842,7 @@ const app = createApp({
                 completed: 'Done',
                 cleaned: 'Clean',
                 cleaning: 'Cing',
+                annotating: 'Annot',
                 running: 'Run',
                 queued: 'Queue',
                 cancelling: 'Stop',
@@ -798,12 +858,24 @@ const app = createApp({
             if (key === 'completed') return 'text-emerald-700 border-emerald-300 bg-emerald-100';
             if (key === 'cleaned') return 'text-cyan-700 border-cyan-300 bg-cyan-100';
             if (key === 'cleaning') return 'text-sky-700 border-sky-300 bg-sky-100';
+            if (key === 'annotating') return 'text-violet-700 border-violet-300 bg-violet-100';
             if (key === 'running') return 'text-amber-700 border-amber-300 bg-amber-100';
             if (key === 'queued') return 'text-sky-700 border-sky-300 bg-sky-100';
             if (key === 'cancelling') return 'text-orange-700 border-orange-300 bg-orange-100';
             if (key === 'cancelled') return 'text-slate-600 border-slate-300 bg-slate-100';
             if (key === 'failed') return 'text-rose-700 border-rose-300 bg-rose-100';
             return 'text-slate-600 border-slate-300 bg-slate-100';
+        };
+        const getMonitorJobPillClass = (status) => {
+            const key = String(status || '').trim().toLowerCase();
+            if (key === 'completed') return 'text-cta-300 border-cta-400/30';
+            if (key === 'cleaned') return 'text-cyan-300 border-cyan-400/30';
+            if (key === 'cleaning') return 'text-sky-300 border-sky-400/30';
+            if (key === 'annotating') return 'text-violet-300 border-violet-400/30';
+            if (key === 'running' || key === 'queued' || key === 'cancelling') return 'text-amber-300 border-amber-400/30';
+            if (key === 'cancelled') return 'text-slate-300 border-slate-300/30';
+            if (key === 'failed') return 'text-rose-300 border-rose-400/30';
+            return 'text-slate-300 border-slate-300/30';
         };
 
         const appendLog = (msg, type = 'info') => {
@@ -1228,23 +1300,73 @@ const app = createApp({
             await loadTemplateAssetPreview(assetPath);
         };
 
+        const resolveDatasetIdFromImageDir = (datasetDir) => {
+            const dir = String(datasetDir || '').trim();
+            if (!dir) return '';
+            const matched = datasets.value.find(ds => String(ds?.image_dir || '') === dir);
+            if (matched?.dataset_id) return String(matched.dataset_id);
+            const normalized = dir.replace(/\\/g, '/');
+            const hit = normalized.match(/(?:^|\/)datasets\/([^/]+)/);
+            return hit && hit[1] ? String(hit[1]) : '';
+        };
+
+        const fetchManualImagesForDataset = async (datasetDir) => {
+            const dir = String(datasetDir || '').trim();
+            if (!dir) return [];
+            try {
+                const res = await fetchJson(`/api/manual/images?image_dir=${encodeURIComponent(dir)}&recursive=${config.value.recursive ? 'true' : 'false'}`);
+                return Array.isArray(res?.images) ? res.images : [];
+            } catch (err) {
+                const msg = String(err?.message || '');
+                if (!/not found|http 404/i.test(msg)) throw err;
+                const datasetId = resolveDatasetIdFromImageDir(dir);
+                if (!datasetId) throw err;
+                const legacy = await fetchJson(`/api/storage/datasets/${encodeURIComponent(datasetId)}/images?recursive=${config.value.recursive ? 'true' : 'false'}&limit=0`);
+                return Array.isArray(legacy) ? legacy : [];
+            }
+        };
+
+        const isManualAnnotationJob = (job) => String(job?.job_type || '').trim().toLowerCase() === 'manual_annotation';
+
         const previewDatasetImage = async (datasetDir, imagePath) => {
             const nextDir = String(datasetDir || '').trim();
             const nextPath = String(imagePath || '').trim();
             if (!nextDir || !nextPath) return;
             if (manualImageLoading.value || manualSegBusy.value || manualSaveBusy.value) return;
 
+            const activeTaskId = String(activeManualAnnotationJobId.value || '').trim();
+            if (activeTaskId) {
+                const taskImage = manualImages.value.find(item => String(item?.path || '').trim() === nextPath);
+                if (manualImages.value.length && !taskImage) {
+                    appendLog('Finish current manual annotation task before switching datasets', 'warn');
+                    return;
+                }
+                if (activeTab.value !== 'manual') {
+                    activeTab.value = 'manual';
+                    manualPendingPreferredPath.value = nextPath;
+                    return;
+                }
+                await loadManualAnnotationTask(activeTaskId, {
+                    preferredPath: nextPath,
+                    keepCurrent: false,
+                    silent: true
+                });
+                return;
+            }
+
             manualImportedJobId.value = '';
             manualPendingPreferredPath.value = nextPath;
 
-            const reorderedDatasets = [nextDir, ...selectedDatasets.value.filter(dir => dir !== nextDir)];
+            const nextSelection = selectedDatasets.value.includes(nextDir)
+                ? [...selectedDatasets.value]
+                : [...selectedDatasets.value, nextDir];
             const sameSelection = (
-                reorderedDatasets.length === selectedDatasets.value.length &&
-                reorderedDatasets.every((dir, idx) => dir === selectedDatasets.value[idx])
+                nextSelection.length === selectedDatasets.value.length &&
+                nextSelection.every((dir, idx) => dir === selectedDatasets.value[idx])
             );
 
             if (!sameSelection) {
-                selectedDatasets.value = reorderedDatasets;
+                selectedDatasets.value = nextSelection;
             }
 
             if (activeTab.value !== 'manual') {
@@ -1609,7 +1731,48 @@ const app = createApp({
             resetCanvasViewport();
         };
 
-        const loadManualImageAtIndex = async (nextIndex) => {
+        const loadManualSavedAnnotations = async (imagePath, options = {}) => {
+            const targetPath = String(imagePath || '').trim();
+            if (!targetPath) return [];
+
+            const cached = manualAnnotationCache.value[targetPath];
+            const fallbackAnnotations = Array.isArray(cached) ? normalizeManualAnnotationList(cached) : [];
+            const fileMeta = getManualAnnotationFileMeta(targetPath);
+            const hasStoredSource = !!String(manualOutputDir.value || '').trim() || !!String(fileMeta?.json_path || '').trim();
+            if (!hasStoredSource) {
+                if (options.applyToCanvas !== false && manualActiveImagePath.value === targetPath) {
+                    applyManualAnnotations(fallbackAnnotations, targetPath, { updateCache: false });
+                }
+                return fallbackAnnotations;
+            }
+
+            try {
+                const res = await fetchJson('/api/manual/load-result', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        image_path: targetPath,
+                        json_path: String(fileMeta?.json_path || '').trim() || null,
+                        output_dir: manualOutputDir.value || null,
+                        prompt_label: String(config.value.prompt_label || 'object')
+                    })
+                });
+                const loadedAnnotations = normalizeManualAnnotationList(res.annotations || []);
+                syncManualAnnotationFileMeta(targetPath, res);
+                if (options.applyToCanvas !== false && manualActiveImagePath.value === targetPath) {
+                    applyManualAnnotations(loadedAnnotations, targetPath, { updateCache: true });
+                }
+                return loadedAnnotations;
+            } catch (err) {
+                if (!options.silent) appendLog(`Manual annotation load failed: ${err.message}`, 'warn');
+                if (options.applyToCanvas !== false && manualActiveImagePath.value === targetPath) {
+                    applyManualAnnotations(fallbackAnnotations, targetPath, { updateCache: false });
+                }
+                return fallbackAnnotations;
+            }
+        };
+
+        const loadManualImageAtIndex = async (nextIndex, options = {}) => {
             if (!manualImages.value.length) {
                 clearManualImageState();
                 return;
@@ -1633,8 +1796,12 @@ const app = createApp({
                 manualReplaceIndex.value = -1;
                 manualSelectionMode.value = 'pan';
                 activeBox.value = null;
-                const cached = manualAnnotationCache.value[item.path];
-                applyManualAnnotations(Array.isArray(cached) ? cached : [], item.path, { updateCache: false });
+                if (options.loadSaved !== false) {
+                    await loadManualSavedAnnotations(item.path, { silent: true, applyToCanvas: true });
+                } else {
+                    const cached = manualAnnotationCache.value[item.path];
+                    applyManualAnnotations(Array.isArray(cached) ? cached : [], item.path, { updateCache: false });
+                }
             } catch (err) {
                 if (manualImageLoadSeq.value === seq) {
                     appendLog(`Manual image load failed: ${err.message}`, 'err');
@@ -1650,54 +1817,57 @@ const app = createApp({
             const preferredPath = String(options.preferredPath || manualPendingPreferredPath.value || '').trim();
             manualPendingPreferredPath.value = '';
             const keepCurrent = options.keepCurrent !== false && !preferredPath;
-            const datasetDir = selectedDatasets.value[0] || '';
-            if (!datasetDir) {
+            const activeTaskId = options.ignoreTaskState ? '' : String(activeManualAnnotationJobId.value || '').trim();
+            if (activeTaskId) {
+                await loadManualAnnotationTask(activeTaskId, {
+                    preferredPath,
+                    keepCurrent,
+                    silent: !!options.silent
+                });
+                return;
+            }
+
+            const datasetDirs = [...new Set(
+                selectedDatasets.value
+                    .map(item => String(item || '').trim())
+                    .filter(Boolean)
+            )];
+            if (!datasetDirs.length) {
                 manualImages.value = [];
                 manualDatasetDir.value = '';
+                manualTaskJobId.value = '';
+                manualTaskImageDirs.value = [];
+                manualTaskCompletedImages.value = [];
                 manualOutputDir.value = '';
                 manualAnnotationCache.value = {};
                 manualAnnotationFileCache.value = {};
                 clearManualImageState();
                 return;
             }
-            if (selectedDatasets.value.length > 1) {
-                appendLog(t('manualDatasetHint'), 'warn');
-            }
-
-            const datasetChanged = manualDatasetDir.value !== datasetDir;
+            const datasetSignature = `${datasetDirs.join('||')}::${config.value.recursive ? '1' : '0'}`;
+            const datasetChanged = manualDatasetDir.value !== datasetSignature;
             const previousPath = keepCurrent ? manualActiveImagePath.value : '';
+            manualTaskJobId.value = '';
+            manualTaskImageDirs.value = [];
+            manualTaskCompletedImages.value = [];
             try {
                 manualImageLoading.value = true;
-                const resolveDatasetId = () => {
-                    const matched = datasets.value.find(ds => String(ds?.image_dir || '') === String(datasetDir || ''));
-                    if (matched?.dataset_id) return String(matched.dataset_id);
-                    const normalized = String(datasetDir || '').replace(/\\/g, '/');
-                    const hit = normalized.match(/(?:^|\/)datasets\/([^/]+)/);
-                    return hit && hit[1] ? String(hit[1]) : '';
-                };
-
-                const fetchManualList = async () => {
-                    try {
-                        const res = await fetchJson(`/api/manual/images?image_dir=${encodeURIComponent(datasetDir)}&recursive=${config.value.recursive ? 'true' : 'false'}`);
-                        const images = Array.isArray(res?.images) ? res.images : [];
-                        return images;
-                    } catch (err) {
-                        const msg = String(err?.message || '');
-                        if (!/not found|http 404/i.test(msg)) throw err;
-                        const datasetId = resolveDatasetId();
-                        if (!datasetId) throw err;
-                        appendLog('Manual API not found, fallback to dataset image list', 'warn');
-                        const legacy = await fetchJson(`/api/storage/datasets/${encodeURIComponent(datasetId)}/images?recursive=${config.value.recursive ? 'true' : 'false'}&limit=0`);
-                        return Array.isArray(legacy) ? legacy : [];
+                const mergedImages = [];
+                const seenPaths = new Set();
+                for (const datasetDir of datasetDirs) {
+                    const rows = await fetchManualImagesForDataset(datasetDir);
+                    for (const row of rows) {
+                        const path = String(row?.path || '').trim();
+                        if (!path || seenPaths.has(path)) continue;
+                        seenPaths.add(path);
+                        mergedImages.push({
+                            path,
+                            filename: String(row?.filename || '').trim()
+                        });
                     }
-                };
-
-                const images = await fetchManualList();
-                manualImages.value = images.map(it => ({
-                    path: String(it.path || ''),
-                    filename: String(it.filename || '')
-                })).filter(it => it.path);
-                manualDatasetDir.value = datasetDir;
+                }
+                manualImages.value = mergedImages;
+                manualDatasetDir.value = datasetSignature;
                 if (datasetChanged) {
                     manualOutputDir.value = '';
                     manualAnnotationCache.value = {};
@@ -1717,9 +1887,88 @@ const app = createApp({
                     const found = manualImages.value.findIndex(it => it.path === previousPath);
                     if (found >= 0) targetIndex = found;
                 }
-                await loadManualImageAtIndex(targetIndex);
+                await loadManualImageAtIndex(targetIndex, { loadSaved: false });
             } catch (err) {
                 appendLog(`Manual list load failed: ${err.message}`, 'err');
+            } finally {
+                manualImageLoading.value = false;
+            }
+        };
+
+        const loadManualAnnotationTask = async (jobId, options = {}) => {
+            const targetJobId = String(jobId || activeManualAnnotationJobId.value || '').trim();
+            if (!targetJobId) return false;
+
+            const preferredPath = String(options.preferredPath || manualPendingPreferredPath.value || '').trim();
+            manualPendingPreferredPath.value = '';
+            const keepCurrent = options.keepCurrent !== false && !preferredPath;
+            const previousPath = keepCurrent ? manualActiveImagePath.value : '';
+            const switchingTask = String(manualTaskJobId.value || '').trim() !== targetJobId;
+
+            try {
+                manualImageLoading.value = true;
+                const state = await fetchJson(`/api/jobs/${encodeURIComponent(targetJobId)}/manual-state`);
+                const job = state?.job || {};
+                const imageDirs = Array.isArray(state?.image_dirs)
+                    ? state.image_dirs.map(item => String(item || '').trim()).filter(Boolean)
+                    : [];
+                const images = Array.isArray(state?.images)
+                    ? state.images.map(item => ({
+                        path: String(item?.path || '').trim(),
+                        filename: String(item?.filename || '').trim()
+                    })).filter(item => item.path)
+                    : [];
+                const completed = Array.isArray(state?.completed_images)
+                    ? [...new Set(state.completed_images.map(item => String(item || '').trim()).filter(Boolean))]
+                    : [];
+
+                if (switchingTask) {
+                    manualAnnotationCache.value = {};
+                    manualAnnotationFileCache.value = {};
+                }
+                manualTaskJobId.value = targetJobId;
+                manualTaskImageDirs.value = imageDirs;
+                manualTaskCompletedImages.value = completed;
+                manualImportedJobId.value = '';
+                manualImages.value = images;
+                manualDatasetDir.value = `task:${targetJobId}`;
+                manualOutputDir.value = String(job?.output_dir || manualOutputDir.value || '').trim();
+                if (imageDirs.length) {
+                    selectedDatasets.value = [...imageDirs];
+                }
+
+                if (job && String(job.job_id || '').trim()) {
+                    syncJobSummaryFromDetail(job);
+                    if (activeJob.value && String(activeJob.value.job_id || '').trim() === targetJobId) {
+                        activeJob.value = {
+                            ...activeJob.value,
+                            ...job
+                        };
+                    }
+                }
+
+                if (!manualImages.value.length) {
+                    clearManualImageState();
+                    return true;
+                }
+
+                let targetIndex = 0;
+                if (preferredPath) {
+                    const found = manualImages.value.findIndex(item => item.path === preferredPath);
+                    if (found >= 0) targetIndex = found;
+                } else if (!switchingTask && previousPath) {
+                    const found = manualImages.value.findIndex(item => item.path === previousPath);
+                    if (found >= 0) targetIndex = found;
+                } else {
+                    const completedSet = new Set(completed);
+                    const firstPending = manualImages.value.findIndex(item => !completedSet.has(item.path));
+                    if (firstPending >= 0) targetIndex = firstPending;
+                }
+                await loadManualImageAtIndex(targetIndex, { loadSaved: true });
+                return true;
+            } catch (err) {
+                if (!options.silent) appendLog(`Manual task load failed: ${err.message}`, 'err');
+                return false;
             } finally {
                 manualImageLoading.value = false;
             }
@@ -1728,13 +1977,13 @@ const app = createApp({
         const goManualPrevImage = async () => {
             if (!manualHasPrev.value) return;
             if (manualImageLoading.value || manualSegBusy.value || manualSaveBusy.value) return;
-            await loadManualImageAtIndex(manualImageIndex.value - 1);
+            await loadManualImageAtIndex(manualImageIndex.value - 1, { loadSaved: true });
         };
 
         const goManualNextImage = async () => {
             if (!manualHasNext.value) return;
             if (manualImageLoading.value || manualSegBusy.value || manualSaveBusy.value) return;
-            await loadManualImageAtIndex(manualImageIndex.value + 1);
+            await loadManualImageAtIndex(manualImageIndex.value + 1, { loadSaved: true });
         };
 
         const runManualSegmentation = async () => {
@@ -1809,45 +2058,125 @@ const app = createApp({
             }
         };
 
-        const runManualSegmentAll = async () => {
-            if (activeTab.value !== 'manual') return;
-            if (manualSegBusy.value) return;
-            if (!manualActiveImagePath.value) {
-                appendLog('No manual image loaded', 'warn');
-                return;
-            }
-            const targetPath = manualActiveImagePath.value;
-            const fileMeta = getManualAnnotationFileMeta(targetPath);
-            manualSegBusy.value = true;
+        const syncManualAnnotationTaskProgress = async (imagePath) => {
+            const jobId = String(activeManualAnnotationJobId.value || manualTaskJobId.value || '').trim();
+            const targetPath = String(imagePath || '').trim();
+            if (!jobId || !targetPath) return null;
             try {
-                const payload = {
-                    image_path: targetPath,
-                    conf: Number(config.value.conf || 0.25),
-                    half: true,
-                    save_visualization: !!config.value.save_visualization,
-                    prompt_label: String(config.value.prompt_label || 'object'),
-                    output_dir: manualOutputDir.value || null,
-                    json_path: String(fileMeta?.json_path || '').trim() || null
-                };
-                const res = await fetchJson('/api/manual/segment-all', {
+                const updated = await fetchJson(`/api/jobs/${encodeURIComponent(jobId)}/manual-progress`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
+                    body: JSON.stringify({ image_path: targetPath })
                 });
-                if (manualActiveImagePath.value !== targetPath) return;
-                manualOutputDir.value = String(res.output_dir || manualOutputDir.value || '');
-                syncManualAnnotationFileMeta(targetPath, res);
-                manualReplaceIndex.value = -1;
-                manualSelectionMode.value = 'pan';
-                activeBox.value = null;
-                applyManualAnnotations(res.annotations || [], targetPath, { updateCache: true });
-                await autoRefreshImportedJobPreviewForImage(targetPath);
-                appendLog(`Manual all segmented: ${manualAnnotations.value.length}`, 'ok');
+                manualTaskJobId.value = jobId;
+                manualTaskCompletedImages.value = [...new Set([
+                    ...manualTaskCompletedImages.value.map(item => String(item || '').trim()).filter(Boolean),
+                    targetPath
+                ])];
+                syncJobSummaryFromDetail(updated);
+                if (activeJob.value && String(activeJob.value.job_id || '').trim() === jobId) {
+                    activeJob.value = {
+                        ...activeJob.value,
+                        ...updated
+                    };
+                }
+                return updated;
             } catch (err) {
-                appendLog(`Manual all segmentation failed: ${err.message}`, 'err');
-            } finally {
-                manualSegBusy.value = false;
+                appendLog(`Manual task progress sync failed: ${err.message}`, 'warn');
+                return null;
             }
+        };
+
+        const createManualAnnotationTask = async () => {
+            if (activeTab.value !== 'manual') return;
+            if (manualCreateJobBusy.value || manualSegBusy.value || manualSaveBusy.value || manualImageLoading.value) return;
+            const imageDirs = [...new Set(
+                selectedDatasets.value
+                    .map(item => String(item || '').trim())
+                    .filter(Boolean)
+            )];
+            if (!imageDirs.length) {
+                appendLog('Select at least one dataset first', 'warn');
+                return;
+            }
+            const preferredPath = String(manualActiveImagePath.value || manualPendingPreferredPath.value || '').trim();
+            manualCreateJobBusy.value = true;
+            try {
+                const res = await fetchJson('/api/jobs/manual-annotation', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        image_dirs: imageDirs,
+                        recursive: !!config.value.recursive
+                    })
+                });
+                const jobId = String(res?.job_id || '').trim();
+                if (!jobId) throw new Error('Manual task create returned empty job_id');
+                manualImportedJobId.value = '';
+                manualTaskJobId.value = jobId;
+                manualTaskImageDirs.value = imageDirs;
+                manualTaskCompletedImages.value = [];
+                await refreshJobsList();
+                await loadManualAnnotationTask(jobId, {
+                    preferredPath,
+                    keepCurrent: true,
+                    silent: true
+                });
+                appendLog(`Manual annotation task created: ${jobId.slice(0, 8)}`, 'ok');
+            } catch (err) {
+                appendLog(`Manual annotation task create failed: ${err.message}`, 'err');
+            } finally {
+                manualCreateJobBusy.value = false;
+            }
+        };
+
+        const finishManualAnnotationTask = async (jobOverride = null) => {
+            const jobId = String(jobOverride?.job_id || activeManualAnnotationJobId.value || manualTaskJobId.value || '').trim();
+            if (!jobId) {
+                appendLog('No active manual annotation task', 'warn');
+                return;
+            }
+            if (manualCreateJobBusy.value || manualSegBusy.value || manualSaveBusy.value || manualImageLoading.value) return;
+            if (!confirm(`Finish manual annotation task ${jobId.slice(0, 8)}?`)) return;
+
+            manualCreateJobBusy.value = true;
+            try {
+                const updated = await fetchJson(`/api/jobs/${encodeURIComponent(jobId)}/manual-complete`, {
+                    method: 'POST'
+                });
+                syncJobSummaryFromDetail(updated);
+                if (activeJob.value && String(activeJob.value.job_id || '').trim() === jobId) {
+                    activeJob.value = {
+                        ...activeJob.value,
+                        ...updated
+                    };
+                }
+                manualTaskJobId.value = '';
+                manualTaskImageDirs.value = [];
+                manualTaskCompletedImages.value = [];
+                await refreshJobsList();
+                if (activeTab.value === 'manual' && !manualImportingFromDrop.value) {
+                    await loadManualImages({
+                        keepCurrent: true,
+                        preferredPath: manualActiveImagePath.value,
+                        ignoreTaskState: true,
+                        silent: true
+                    });
+                }
+                appendLog(`Manual annotation completed: ${jobId.slice(0, 8)}`, 'ok');
+            } catch (err) {
+                appendLog(`Manual annotation finish failed: ${err.message}`, 'err');
+            } finally {
+                manualCreateJobBusy.value = false;
+            }
+        };
+
+        const toggleManualAnnotationTask = async () => {
+            if (manualTaskInProgress.value) {
+                await finishManualAnnotationTask();
+                return;
+            }
+            await createManualAnnotationTask();
         };
 
         const saveManualAnnotations = async (annotations, options = {}) => {
@@ -1873,6 +2202,7 @@ const app = createApp({
                     syncManualAnnotationFileMeta(targetPath, res);
                     applyManualAnnotations(res.annotations || [], targetPath, { updateCache: true });
                 }
+                await syncManualAnnotationTaskProgress(targetPath);
                 await autoRefreshImportedJobPreviewForImage(targetPath);
                 if (!silent) appendLog(`Manual annotations saved: ${Array.isArray(res.annotations) ? res.annotations.length : 0}`, 'ok');
                 return true;
@@ -1985,7 +2315,11 @@ const app = createApp({
             };
         };
 
-        const canImportResultToManual = (res, job) => !!buildJobResultImportPayload(res, job);
+        const canImportResultToManual = (res, job) => {
+            if (manualTaskInProgress.value) return false;
+            if (isManualAnnotationJob(job)) return false;
+            return !!buildJobResultImportPayload(res, job);
+        };
 
         const importHistoryResultToManual = async (res, job) => {
             const payload = buildJobResultImportPayload(res, job);
@@ -2011,7 +2345,11 @@ const app = createApp({
             return payloads;
         };
 
-        const canImportAllJobResultsToManual = (job) => buildAllJobResultImportPayloads(job).length > 0;
+        const canImportAllJobResultsToManual = (job) => {
+            if (manualTaskInProgress.value) return false;
+            if (isManualAnnotationJob(job)) return false;
+            return buildAllJobResultImportPayloads(job).length > 0;
+        };
 
         const importAllJobResultsToManual = async (job) => {
             if (manualImportingFromDrop.value) return;
@@ -2024,6 +2362,9 @@ const app = createApp({
             try {
                 const jobId = String(job?.job_id || payloads[0]?.job_id || '').trim();
                 if (jobId) manualImportedJobId.value = jobId;
+                manualTaskJobId.value = '';
+                manualTaskImageDirs.value = [];
+                manualTaskCompletedImages.value = [];
                 if (activeTab.value !== 'manual') {
                     activeTab.value = 'manual';
                     await nextTick();
@@ -2146,6 +2487,9 @@ const app = createApp({
             try {
                 const jobId = String(payload?.job_id || '').trim();
                 if (jobId) manualImportedJobId.value = jobId;
+                manualTaskJobId.value = '';
+                manualTaskImageDirs.value = [];
+                manualTaskCompletedImages.value = [];
                 if (activeTab.value !== 'manual') {
                     activeTab.value = 'manual';
                     await nextTick();
@@ -2193,6 +2537,7 @@ const app = createApp({
                         status: detail.status,
                         message: detail.message,
                         progress: detail.progress,
+                        current_image: detail.current_image,
                         processed_images: detail.processed_images,
                         total_images: detail.total_images,
                         finished_at: detail.finished_at
@@ -2383,7 +2728,7 @@ const app = createApp({
                 }
                 if (key === 'e') {
                     e.preventDefault();
-                    runManualSegmentAll();
+                    toggleManualAnnotationTask();
                     return;
                 }
                 if (key === 'r') {
@@ -3132,7 +3477,7 @@ const app = createApp({
 
         const deleteJob = async (job) => {
             if (!job || !job.job_id) return;
-            if (job.status === 'running' || job.status === 'cancelling') {
+            if (job.status === 'running' || job.status === 'cancelling' || job.status === 'annotating') {
                 appendLog('Running job cannot be deleted', 'warn');
                 return;
             }
@@ -3159,7 +3504,7 @@ const app = createApp({
 
         const toggleJobSelection = (job) => {
             if (!job || !job.job_id) return;
-            if (job.status === 'running' || job.status === 'cancelling') return;
+            if (job.status === 'running' || job.status === 'cancelling' || job.status === 'annotating') return;
             showJobSelection.value = true;
             if (isJobSelected(job.job_id)) {
                 selectedJobIds.value = selectedJobIds.value.filter(id => id !== job.job_id);
@@ -3279,7 +3624,7 @@ const app = createApp({
 
             try {
                 if (mode === 'manual') {
-                    await runManualSegmentAll();
+                    await toggleManualAnnotationTask();
                     return;
                 }
                 // Visual OneShot
@@ -3424,8 +3769,10 @@ const app = createApp({
                 imageObj = null; canvasImageLoaded.value = false; redrawCanvas();
                 resetCanvasViewport();
                 if (!manualImportingFromDrop.value) {
-                    manualImportedJobId.value = '';
-                    loadManualImages({ keepCurrent: true });
+                    if (!manualTaskInProgress.value) {
+                        manualImportedJobId.value = '';
+                    }
+                    loadManualImages({ keepCurrent: true, silent: true });
                 }
             }
         });
@@ -3433,15 +3780,17 @@ const app = createApp({
         watch(selectedDatasets, () => {
             if (activeTab.value !== 'manual') return;
             if (manualImportingFromDrop.value) return;
+            if (manualTaskInProgress.value) return;
             manualImportedJobId.value = '';
-            loadManualImages({ keepCurrent: true });
+            loadManualImages({ keepCurrent: true, silent: true });
         }, { deep: true });
 
         watch(() => config.value.recursive, () => {
             if (activeTab.value !== 'manual') return;
             if (manualImportingFromDrop.value) return;
+            if (manualTaskInProgress.value) return;
             manualImportedJobId.value = '';
-            loadManualImages({ keepCurrent: true });
+            loadManualImages({ keepCurrent: true, silent: true });
         });
 
         return {
@@ -3460,19 +3809,19 @@ const app = createApp({
             config,
             jobs, activeJob, resultViewTab, toggleJob, downloadResult, downloadJobResult, deleteJob, stopJob, isDownloading, deletingJobId, stoppingJobId,
             selectedJobIds, selectedJobCount, showJobCheckboxes, isBatchDeleting, allSelectableSelected, isJobSelected, toggleJobSelection, toggleSelectAllJobs, batchDeleteSelectedJobs,
-            modelStatus, modelStatusText, modelStatusPillClass, modelStatusDotClass, modelStatusTitle, uploadStatus, uploadMonitorVisible, uploadMonitorProgress, uploadMonitorScopeText, uploadMonitorStateText, uploadMonitorBarClass, uploadMonitorPillClass,
+            modelStatus, modelStatusText, modelStatusPillClass, modelStatusDotClass, modelStatusTitle, uploadStatus, uploadMonitorVisible, uploadMonitorProgress, uploadMonitorScopeText, uploadMonitorStateText, uploadMonitorBarClass, uploadMonitorPillClass, monitorJobs,
             buildExternalViewerUrl, getResultImagePath, openExternalViewer,
             startJobResultDrag, importHistoryResultToManual, canImportResultToManual, importAllJobResultsToManual, canImportAllJobResultsToManual, manualImportingFromDrop, manualRefreshBusy, refreshManualCleanedJobResultPreviews,
-            autoLogs, formatTimeShort, formatTimeCompact, formatJobTitle, formatJobTypeCompact, formatJobStatusCompact, getJobStatusBadgeClass,
+            autoLogs, formatTimeShort, formatTimeCompact, formatJobTitle, formatJobTypeCompact, formatJobStatusCompact, getJobStatusBadgeClass, getMonitorJobPillClass,
             mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, canvasCursorClass, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
             activateCanvasPaste,
             handleCanvasPaste,
             isCanvasDragActive, handleCanvasDragEnter, handleCanvasDragOver, handleCanvasDragLeave, handleCanvasDrop,
             singleImageUpload, loadSingleVisualImage,
             previewInstances, previewBusy, requestReferencePreview, templatePreviewInstances, deleteTemplatePreviewAnnotation,
-            manualImages, manualImageIndex, manualImageLoading, manualSegBusy, manualSaveBusy, manualAnnotations, manualReplaceIndex, manualSelectionMode,
-            manualActiveImageName, manualTotalImages, manualHasPrev, manualHasNext,
-            goManualPrevImage, goManualNextImage, runManualSegmentation, runManualSegmentAll, deleteManualAnnotation, prepareManualReplace,
+            manualImages, manualImageIndex, manualImageLoading, manualSegBusy, manualCreateJobBusy, manualSaveBusy, manualAnnotations, manualReplaceIndex, manualSelectionMode,
+            manualActiveImageName, manualTotalImages, manualHasPrev, manualHasNext, manualTaskCompletedCount, manualTaskInProgress,
+            goManualPrevImage, goManualNextImage, runManualSegmentation, toggleManualAnnotationTask, createManualAnnotationTask, finishManualAnnotationTask, loadManualAnnotationTask, deleteManualAnnotation, prepareManualReplace,
             canSubmit, submitTask
         };
     }

@@ -127,27 +127,70 @@ class JobManager:
         self,
         job_id: str,
         *,
+        status: str | None = None,
         message: str | None = None,
         current_image: str | None = None,
         processed_images: int | None = None,
+        total_images: int | None = None,
         skipped_images: int | None = None,
         failed_images: int | None = None,
         progress: float | None = None,
+        error: str | None = None,
+        finished_at: datetime | None = None,
+        started_at: datetime | None = None,
+        cancel_requested: bool | None = None,
     ) -> None:
         with self._lock:
             job = self._jobs[job_id]
+            if status is not None:
+                job.status = status
             if message is not None:
                 job.message = message
             if current_image is not None:
                 job.current_image = current_image
             if processed_images is not None:
                 job.processed_images = processed_images
+            if total_images is not None:
+                job.total_images = total_images
             if skipped_images is not None:
                 job.skipped_images = skipped_images
             if failed_images is not None:
                 job.failed_images = failed_images
             if progress is not None:
                 job.progress = max(0.0, min(100.0, progress))
+            if error is not None:
+                job.error = error
+            if finished_at is not None:
+                job.finished_at = finished_at
+            if started_at is not None:
+                job.started_at = started_at
+            if cancel_requested is not None:
+                job.cancel_requested = bool(cancel_requested)
+            job.bump()
+
+    def mark_annotating(
+        self,
+        job_id: str,
+        *,
+        total_images: int,
+        processed_images: int = 0,
+        progress: float = 0.0,
+        message: str = "Manual annotation in progress",
+        current_image: str | None = None,
+    ) -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            job.status = "annotating"
+            job.message = message
+            job.error = None
+            job.cancel_requested = False
+            job.total_images = max(0, int(total_images))
+            job.processed_images = max(0, int(processed_images))
+            job.progress = max(0.0, min(100.0, float(progress)))
+            job.current_image = current_image
+            if job.started_at is None:
+                job.started_at = datetime.utcnow()
+            job.finished_at = None
             job.bump()
 
     def add_result(self, job_id: str, result: dict[str, Any]) -> None:
