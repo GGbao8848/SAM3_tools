@@ -2635,10 +2635,11 @@ const app = createApp({
                     const item = allResults[i];
                     if (!item || typeof item !== 'object') continue;
                     if (!String(item.image_path || '').trim()) continue;
+                    if (!String(item.json_path || '').trim()) continue;
                     refreshIndices.push(i);
                 }
                 if (!refreshIndices.length) {
-                    appendLog('No refreshable prediction results in selected job', 'warn');
+                    appendLog('No refreshable cleaned results in selected job', 'warn');
                     return;
                 }
 

@@ -3364,6 +3364,7 @@ async def refresh_job_cleaned_previews(
 
     req = request or JobRefreshCleanRequest()
     refreshed_count = 0
+    skipped_count = 0
     if req.result_index is not None:
         idx = int(req.result_index)
         if idx < 0 or idx >= len(mutable_results):
@@ -3377,6 +3378,7 @@ async def refresh_job_cleaned_previews(
         )
         mutable_results[idx] = refreshed_item
         refreshed_count = 1 if ok else 0
+        skipped_count = 0 if ok else 1
     else:
         refreshed_count = await asyncio.to_thread(
             _refresh_job_prediction_previews,
@@ -3384,8 +3386,9 @@ async def refresh_job_cleaned_previews(
             output_dir,
             mutable_results,
         )
+        skipped_count = max(0, len(mutable_results) - refreshed_count)
 
-    if refreshed_count <= 0:
+    if refreshed_count <= 0 and req.result_index is None:
         raise HTTPException(status_code=400, detail="No refreshable result previews found")
 
     total = int(req.total) if req.total is not None else len(mutable_results)
@@ -3403,10 +3406,16 @@ async def refresh_job_cleaned_previews(
 
     progress = 100.0 if should_finalize else max(0.0, min(99.0, float(processed) * 100.0 / float(total)))
     if should_finalize:
-        message = f"Job cleaned ({processed}/{total} preview refreshed)"
+        if skipped_count > 0:
+            message = f"Job cleaned ({processed}/{total} results processed, {skipped_count} skipped)"
+        else:
+            message = f"Job cleaned ({processed}/{total} results processed)"
         next_status = "cleaned"
     else:
-        message = f"Refreshing previews {processed}/{total}"
+        if skipped_count > 0:
+            message = f"Refreshing previews {processed}/{total} ({skipped_count} skipped)"
+        else:
+            message = f"Refreshing previews {processed}/{total}"
         next_status = "cleaning"
 
     if runtime_job is not None:
