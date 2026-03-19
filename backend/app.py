@@ -1305,7 +1305,7 @@ def _collect_manual_task_images(
     return items, ordered_dirs
 
 
-def _manual_output_stem(username: str, source_path: Path) -> str:
+def _legacy_manual_output_stem(username: str, source_path: Path) -> str:
     user_root = _user_root(username)
     resolved = source_path.resolve(strict=False)
     try:
@@ -1319,6 +1319,95 @@ def _manual_output_stem(username: str, source_path: Path) -> str:
     return f"{slug}_{digest}"
 
 
+def _manual_output_name_stem(source_path: Path) -> str:
+    stem = str(source_path.stem or "").strip()
+    if stem in {"", ".", ".."}:
+        return _safe_slug(source_path.name or "annotation")
+    return stem
+
+
+def _manual_output_digest_stem(username: str, source_path: Path) -> str:
+    base_stem = _manual_output_name_stem(source_path)
+    user_root = _user_root(username)
+    resolved = source_path.resolve(strict=False)
+    try:
+        rel = resolved.relative_to(user_root)
+    except ValueError:
+        rel = Path(source_path.name)
+    digest = hashlib.md5(str(rel).encode("utf-8")).hexdigest()[:8]
+    return f"{base_stem}_{digest}"
+
+
+def _annotation_json_matches_source_path(json_path: Path, source_path: Path) -> bool:
+    try:
+        parsed = json.loads(json_path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not isinstance(parsed, dict):
+        return False
+
+    image_meta = parsed.get("image") if isinstance(parsed.get("image"), dict) else {}
+    image_path = str(image_meta.get("path") or "").strip()
+    if image_path:
+        try:
+            return Path(image_path).resolve(strict=False) == source_path.resolve(strict=False)
+        except Exception:
+            return False
+
+    image_name = str(parsed.get("imagePath") or image_meta.get("file_name") or "").strip()
+    return bool(image_name) and image_name == source_path.name
+
+
+def _find_existing_manual_annotation_json(
+    username: str,
+    source_path: Path,
+    output_dir: Path,
+    preferred_json_path: str | None = None,
+) -> Path | None:
+    preferred = str(preferred_json_path or "").strip()
+    if preferred:
+        try:
+            preferred_path = _resolve_user_path(
+                username,
+                preferred,
+                base_dir=output_dir if (not Path(preferred).expanduser().is_absolute() and Path(preferred).expanduser().parent == Path(".")) else None,
+                must_exist=False,
+                expect_dir=False,
+            )
+        except HTTPException:
+            preferred_path = None
+        if preferred_path is not None and preferred_path.suffix.lower() == ".json" and preferred_path.exists() and preferred_path.is_file():
+            return preferred_path
+
+    candidates = [
+        output_dir / f"{_manual_output_name_stem(source_path)}.json",
+        output_dir / f"{_manual_output_digest_stem(username, source_path)}.json",
+        output_dir / f"{_legacy_manual_output_stem(username, source_path)}.json",
+    ]
+    seen: set[Path] = set()
+    for candidate in candidates:
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        if candidate.exists() and candidate.is_file():
+            return candidate
+    return None
+
+
+def _resolve_canonical_manual_annotation_stem(
+    username: str,
+    source_path: Path,
+    output_dir: Path,
+) -> Path:
+    preferred_stem = output_dir / _manual_output_name_stem(source_path)
+    preferred_json = preferred_stem.with_suffix(".json")
+    if not preferred_json.exists():
+        return preferred_stem
+    if _annotation_json_matches_source_path(preferred_json, source_path):
+        return preferred_stem
+    return output_dir / _manual_output_digest_stem(username, source_path)
+
+
 def _resolve_manual_annotation_paths(
     username: str,
     source_path: Path,
@@ -1327,6 +1416,7 @@ def _resolve_manual_annotation_paths(
     preferred_json_path: str | None = None,
 ) -> tuple[Path, Path]:
     preferred = str(preferred_json_path or "").strip()
+    canonical_stem = _resolve_canonical_manual_annotation_stem(username, source_path, output_dir)
     if preferred:
         preferred_raw = Path(preferred).expanduser()
         preferred_base_dir = output_dir if (not preferred_raw.is_absolute() and preferred_raw.parent == Path(".")) else None
@@ -1339,9 +1429,15 @@ def _resolve_manual_annotation_paths(
         )
         if json_path.suffix.lower() != ".json":
             raise HTTPException(status_code=400, detail=f"Expected json annotation file: {json_path.name}")
-        stem_path = json_path.with_suffix("")
+        try:
+            if json_path.resolve(strict=False).parent == output_dir.resolve(strict=False):
+                stem_path = canonical_stem
+            else:
+                stem_path = json_path.with_suffix("")
+        except Exception:
+            stem_path = canonical_stem
     else:
-        stem_path = output_dir / _manual_output_stem(username, source_path)
+        stem_path = canonical_stem
     xml_path = stem_path.with_suffix(".xml")
     json_path = stem_path.with_suffix(".json")
     return xml_path, json_path
@@ -1352,15 +1448,42 @@ def _cleanup_legacy_manual_annotation_files(
     source_path: Path,
     output_dir: Path,
     current_json_path: Path,
+    preferred_json_path: str | None = None,
 ) -> None:
-    legacy_stem = output_dir / _manual_output_stem(username, source_path)
-    legacy_json_path = legacy_stem.with_suffix(".json")
-    legacy_xml_path = legacy_stem.with_suffix(".xml")
     current_json_resolved = current_json_path.resolve(strict=False)
-    if legacy_json_path.resolve(strict=False) == current_json_resolved:
-        return
-    _safe_remove_file(legacy_json_path)
-    _safe_remove_file(legacy_xml_path)
+    stale_json_paths: list[Path] = []
+
+    for stem in (
+        output_dir / _legacy_manual_output_stem(username, source_path),
+        output_dir / _manual_output_digest_stem(username, source_path),
+    ):
+        stale_json_paths.append(stem.with_suffix(".json"))
+
+    preferred = str(preferred_json_path or "").strip()
+    if preferred:
+        preferred_raw = Path(preferred).expanduser()
+        preferred_base_dir = output_dir if (not preferred_raw.is_absolute() and preferred_raw.parent == Path(".")) else None
+        try:
+            preferred_path = _resolve_user_path(
+                username,
+                preferred,
+                base_dir=preferred_base_dir,
+                must_exist=False,
+                expect_dir=False,
+            )
+        except HTTPException:
+            preferred_path = None
+        if preferred_path is not None and preferred_path.suffix.lower() == ".json":
+            stale_json_paths.append(preferred_path)
+
+    seen: set[Path] = set()
+    for json_path in stale_json_paths:
+        resolved = json_path.resolve(strict=False)
+        if resolved in seen or resolved == current_json_resolved:
+            continue
+        seen.add(resolved)
+        _safe_remove_file(json_path)
+        _safe_remove_file(json_path.with_suffix(".xml"))
 
 
 def _sanitize_manual_annotations(
@@ -1598,8 +1721,13 @@ def _write_manual_annotation_files(
     )
     SAM3SegmentationAPI._write_bbox_xml(xml_path, source_path, image_width, image_height, annotations)
     SAM3SegmentationAPI._write_segmentation_json(json_path, source_path, image_width, image_height, annotations, meta=meta)
-    if preferred_json_path:
-        _cleanup_legacy_manual_annotation_files(username, source_path, output_dir, json_path)
+    _cleanup_legacy_manual_annotation_files(
+        username,
+        source_path,
+        output_dir,
+        json_path,
+        preferred_json_path=preferred_json_path,
+    )
     return xml_path, json_path
 
 
@@ -1726,9 +1854,7 @@ def _refresh_single_job_result_preview(
         except HTTPException:
             json_path = None
     if json_path is None:
-        expected_json = output_dir / f"{_manual_output_stem(username, source_path)}.json"
-        if expected_json.exists() and expected_json.is_file():
-            json_path = expected_json
+        json_path = _find_existing_manual_annotation_json(username, source_path, output_dir)
     if json_path is None:
         return item, False
 
@@ -3236,13 +3362,12 @@ async def manual_load_result(
     default_label = str(request.prompt_label or "object").strip() or "object"
 
     raw_annotations: list[dict[str, Any]] = []
-    json_candidate: Path | None = None
-    if request.json_path and str(request.json_path).strip():
-        json_candidate = _resolve_user_path(current_user, str(request.json_path).strip(), must_exist=True, expect_dir=False)
-    else:
-        expected_json = target_output_dir / f"{_manual_output_stem(current_user, source_path)}.json"
-        if expected_json.exists() and expected_json.is_file():
-            json_candidate = expected_json
+    json_candidate = _find_existing_manual_annotation_json(
+        current_user,
+        source_path,
+        target_output_dir,
+        preferred_json_path=request.json_path,
+    )
 
     response_xml_path: Path | None = None
     response_json_path: Path | None = None
