@@ -134,7 +134,7 @@ const i18nStrings = {
         manualMode: '手动标注',
         manualLoadingImages: '加载图像列表中...',
         manualNoImages: '当前任务或所选数据集中无图像',
-        manualDrawHint: 'Q 键框选单目标，E 键创建或完成手动标注任务；鼠标拖拽可平移',
+        manualDrawHint: 'Q 键框选，W 键进入点提示；点模式下每次加点都会自动分割，再按一次 W 结束当前目标并开始下一个；F/G 切换前景/背景，E 创建或完成任务；鼠标拖拽可平移',
         manualPrev: '上一张',
         manualNext: '下一张',
         manualResultList: '分割结果',
@@ -145,9 +145,10 @@ const i18nStrings = {
         manualFinishTask: '完成标注',
         manualResumeTask: '继续标注',
         manualQuickConf: '快速阈值',
-        manualShortcutHint: 'Q 单目标 | E 创建/完成任务 | R 刷新结果 | 鼠标拖拽平移',
+        manualShortcutHint: 'Q 框 | W 点/完成当前目标 | F/G 前景/背景 | C 清点 | E 创建/完成 | R 刷新 | 拖拽平移',
         manualPanMode: '平移',
         manualSingleMode: '单目标',
+        manualPointMode: '点提示',
         manualDelete: '删除',
         manualReplace: '改',
         manualReplaceCancel: '取消改',
@@ -262,7 +263,7 @@ const i18nStrings = {
         manualMode: 'Manual Annotate',
         manualLoadingImages: 'Loading image list...',
         manualNoImages: 'No images in current task or selected datasets',
-        manualDrawHint: 'Press Q for single target, E to create or finish a manual annotation task; drag mouse to pan',
+        manualDrawHint: 'Press Q for box prompt, W for point prompt; in point mode each click auto-segments, press W again to finish the current target and start the next; F/G switch fg/bg, E creates or finishes the task; drag mouse to pan',
         manualPrev: 'Prev',
         manualNext: 'Next',
         manualResultList: 'Results',
@@ -273,9 +274,10 @@ const i18nStrings = {
         manualFinishTask: 'Finish Annotation',
         manualResumeTask: 'Resume',
         manualQuickConf: 'Quick Conf',
-        manualShortcutHint: 'Q Single | E Create/Finish | R Refresh | Drag to Pan',
+        manualShortcutHint: 'Q Box | W Point/Finish Target | F/G Fg/Bg | C Clear Points | E Create/Finish | R Refresh | Drag to Pan',
         manualPanMode: 'Pan',
         manualSingleMode: 'Single',
+        manualPointMode: 'Point',
         manualDelete: 'Delete',
         manualReplace: 'Replace',
         manualReplaceCancel: 'Cancel',
@@ -456,7 +458,11 @@ const app = createApp({
         const manualSaveBusy = ref(false);
         const manualAnnotations = ref([]);
         const manualReplaceIndex = ref(-1);
-        const manualSelectionMode = ref('pan'); // pan | single
+        const manualSelectionMode = ref('pan'); // pan | box | point
+        const manualPointLabel = ref(1); // 1 foreground, 0 background
+        const manualPromptPoints = ref([]);
+        const manualPointSessionIndex = ref(-1);
+        const manualPointSegDirty = ref(false);
         const canvasBoxDrawArmed = ref(false); // template/visual: draw only when armed
         const canvasBoxDrawScope = ref('selected'); // selected | all
         const manualDatasetDir = ref('');
@@ -608,7 +614,7 @@ const app = createApp({
         const canvasCursorClass = computed(() => {
             if (isPanningCanvas.value) return 'cursor-grabbing';
             if (activeTab.value === 'manual') {
-                if (manualSelectionMode.value === 'single') return 'cursor-crosshair';
+                if (manualSelectionMode.value === 'box' || manualSelectionMode.value === 'point') return 'cursor-crosshair';
                 if (hoveredCanvasAnnotationIndex.value >= 0) return 'cursor-pointer';
                 return canvasImageLoaded.value ? 'cursor-grab' : 'cursor-default';
             }
@@ -639,6 +645,16 @@ const app = createApp({
             manualImageIndex.value < manualImages.value.length - 1
         ));
         const manualTaskCompletedCount = computed(() => manualTaskCompletedImages.value.length);
+        const manualPointStats = computed(() => {
+            const points = Array.isArray(manualPromptPoints.value) ? manualPromptPoints.value : [];
+            let fg = 0;
+            let bg = 0;
+            for (const item of points) {
+                if (Number(item?.label) === 0) bg += 1;
+                else fg += 1;
+            }
+            return { total: points.length, fg, bg };
+        });
         const activeManualAnnotationJobId = computed(() => {
             const loadedJobId = String(manualTaskJobId.value || '').trim();
             if (loadedJobId) {
@@ -1721,6 +1737,10 @@ const app = createApp({
             manualAnnotations.value = [];
             manualReplaceIndex.value = -1;
             manualSelectionMode.value = 'pan';
+            manualPointLabel.value = 1;
+            manualPromptPoints.value = [];
+            manualPointSessionIndex.value = -1;
+            manualPointSegDirty.value = false;
             previewInstances.value = [];
             activeBox.value = null;
             hoveredCanvasAnnotationIndex.value = -1;
@@ -1795,6 +1815,9 @@ const app = createApp({
                 setCanvasPreviewSource('dataset', item.path);
                 manualReplaceIndex.value = -1;
                 manualSelectionMode.value = 'pan';
+                manualPromptPoints.value = [];
+                manualPointSessionIndex.value = -1;
+                manualPointSegDirty.value = false;
                 activeBox.value = null;
                 if (options.loadSaved !== false) {
                     await loadManualSavedAnnotations(item.path, { silent: true, applyToCanvas: true });
@@ -1988,23 +2011,48 @@ const app = createApp({
 
         const runManualSegmentation = async () => {
             if (activeTab.value !== 'manual') return;
-            if (manualSegBusy.value) return;
             if (!manualActiveImagePath.value) {
                 appendLog('No manual image loaded', 'warn');
                 return;
             }
             const bbox = getCurrentExampleBox();
-            if (!bbox) {
-                appendLog('Draw a bounding box first', 'warn');
+            const promptPoints = Array.isArray(manualPromptPoints.value)
+                ? manualPromptPoints.value
+                    .map(item => ({
+                        x: Math.round(Number(item?.x || 0) * canvasScale.x),
+                        y: Math.round(Number(item?.y || 0) * canvasScale.y),
+                        label: Number(item?.label) === 0 ? 0 : 1
+                    }))
+                    .filter(item => Number.isFinite(item.x) && Number.isFinite(item.y))
+                : [];
+            if (!bbox && !promptPoints.length) {
+                appendLog('Draw a box or add prompt points first', 'warn');
+                return;
+            }
+            if (manualSegBusy.value) {
+                if (manualSelectionMode.value === 'point') {
+                    manualPointSegDirty.value = true;
+                }
                 return;
             }
             const targetPath = manualActiveImagePath.value;
             const fileMeta = getManualAnnotationFileMeta(targetPath);
+            const requestKey = JSON.stringify({
+                image: targetPath,
+                mode: manualSelectionMode.value,
+                bbox: bbox || [],
+                points: promptPoints
+            });
+            if (manualSelectionMode.value === 'point') {
+                manualPointSegDirty.value = false;
+            }
             manualSegBusy.value = true;
             try {
                 const payload = {
                     image_path: targetPath,
-                    example_bbox: bbox,
+                    example_bbox: bbox || null,
+                    points: promptPoints.map(item => [item.x, item.y]),
+                    labels: promptPoints.map(item => item.label),
                     conf: Number(config.value.conf || 0.25),
                     half: true,
                     save_visualization: !!config.value.save_visualization,
@@ -2018,11 +2066,40 @@ const app = createApp({
                     body: JSON.stringify(payload)
                 });
                 if (manualActiveImagePath.value !== targetPath) return;
+                if (manualSelectionMode.value === 'point') {
+                    const latestPoints = Array.isArray(manualPromptPoints.value)
+                        ? manualPromptPoints.value
+                            .map(item => ({
+                                x: Math.round(Number(item?.x || 0) * canvasScale.x),
+                                y: Math.round(Number(item?.y || 0) * canvasScale.y),
+                                label: Number(item?.label) === 0 ? 0 : 1
+                            }))
+                            .filter(item => Number.isFinite(item.x) && Number.isFinite(item.y))
+                        : [];
+                    const latestKey = JSON.stringify({
+                        image: manualActiveImagePath.value,
+                        mode: manualSelectionMode.value,
+                        bbox: [],
+                        points: latestPoints
+                    });
+                    if (latestKey !== requestKey) {
+                        manualPointSegDirty.value = true;
+                        return;
+                    }
+                }
                 manualOutputDir.value = String(res.output_dir || manualOutputDir.value || '');
                 syncManualAnnotationFileMeta(targetPath, res);
                 const existing = normalizeManualAnnotationList(manualAnnotations.value);
                 const incoming = normalizeManualAnnotationList(res.annotations || []);
-                const replaceIdx = Number(manualReplaceIndex.value);
+                const pointSessionIdx = Number(manualPointSessionIndex.value);
+                const pointSessionActive = (
+                    manualSelectionMode.value === 'point' &&
+                    promptPoints.length > 0 &&
+                    Number.isInteger(pointSessionIdx) &&
+                    pointSessionIdx >= 0 &&
+                    pointSessionIdx < existing.length
+                );
+                const replaceIdx = pointSessionActive ? pointSessionIdx : Number(manualReplaceIndex.value);
                 const replacing = Number.isInteger(replaceIdx) && replaceIdx >= 0 && replaceIdx < existing.length;
                 if (!incoming.length) {
                     appendLog(replacing ? 'Replace produced no result, keep original' : 'No new instance found', 'warn');
@@ -2043,19 +2120,108 @@ const app = createApp({
                     appendLog('Manual merge save failed', 'err');
                     return;
                 }
-                if (replacing) {
+                if (pointSessionActive) {
+                    manualPointSessionIndex.value = replaceIdx;
+                    appendLog(`Manual point update: #${replaceIdx + 1}`, 'ok');
+                } else if (manualSelectionMode.value === 'point' && promptPoints.length > 0) {
+                    manualPointSessionIndex.value = Math.max(0, merged.length - incoming.length);
+                    appendLog(`Manual point target added: #${manualPointSessionIndex.value + 1}`, 'ok');
+                } else if (replacing) {
                     manualReplaceIndex.value = -1;
                     appendLog(`Manual replaced: #${replaceIdx + 1} -> +${incoming.length}, total ${merged.length}`, 'ok');
                 } else {
                     appendLog(`Manual segmented: +${incoming.length}, total ${merged.length}`, 'ok');
                 }
                 activeBox.value = null;
+                if (manualSelectionMode.value !== 'point') {
+                    manualPromptPoints.value = [];
+                    manualSelectionMode.value = 'pan';
+                    manualPointSessionIndex.value = -1;
+                }
                 redrawCanvas();
             } catch (err) {
                 appendLog(`Manual segmentation failed: ${err.message}`, 'err');
             } finally {
                 manualSegBusy.value = false;
+                if (
+                    manualSelectionMode.value === 'point' &&
+                    manualPointSegDirty.value &&
+                    manualPromptPoints.value.length &&
+                    manualActiveImagePath.value === targetPath
+                ) {
+                    manualPointSegDirty.value = false;
+                    runManualSegmentation();
+                }
             }
+        };
+
+        const addManualPromptPoint = async (point, label = 1) => {
+            if (!point || activeTab.value !== 'manual' || !canvasImageLoaded.value) return;
+            const width = Number(mainCanvas.value?.width || 0);
+            const height = Number(mainCanvas.value?.height || 0);
+            manualPromptPoints.value = [
+                ...manualPromptPoints.value,
+                {
+                    x: Math.max(0, Math.min(width, Number(point.x || 0))),
+                    y: Math.max(0, Math.min(height, Number(point.y || 0))),
+                    label: Number(label) === 0 ? 0 : 1
+                }
+            ];
+            activeBox.value = null;
+            redrawCanvas();
+            await runManualSegmentation();
+        };
+
+        const clearManualPromptPoints = () => {
+            manualPromptPoints.value = [];
+            manualPointSessionIndex.value = -1;
+            manualPointSegDirty.value = false;
+            redrawCanvas();
+        };
+
+        const removeLastManualPromptPoint = async () => {
+            const points = Array.isArray(manualPromptPoints.value) ? manualPromptPoints.value : [];
+            if (!points.length) return false;
+
+            manualPromptPoints.value = points.slice(0, -1);
+            manualPointSegDirty.value = false;
+            activeBox.value = null;
+            redrawCanvas();
+
+            if (manualPromptPoints.value.length) {
+                await runManualSegmentation();
+                return true;
+            }
+
+            const sessionIdx = Number(manualPointSessionIndex.value);
+            if (
+                Number.isInteger(sessionIdx) &&
+                sessionIdx >= 0 &&
+                sessionIdx < manualAnnotations.value.length &&
+                !manualSaveBusy.value
+            ) {
+                const backup = normalizeManualAnnotationList(manualAnnotations.value);
+                const next = backup.filter((_, i) => i !== sessionIdx);
+                applyManualAnnotations(next, manualActiveImagePath.value, { updateCache: true });
+                manualSaveBusy.value = true;
+                const ok = await saveManualAnnotations(next, { silent: true });
+                if (!ok) {
+                    applyManualAnnotations(backup, manualActiveImagePath.value, { updateCache: true });
+                }
+                manualSaveBusy.value = false;
+            }
+
+            manualPointSessionIndex.value = -1;
+            return true;
+        };
+
+        const finishManualPointTarget = () => {
+            manualPromptPoints.value = [];
+            manualPointSessionIndex.value = -1;
+            manualPointSegDirty.value = false;
+            activeBox.value = null;
+            manualSelectionMode.value = 'point';
+            redrawCanvas();
         };
 
         const syncManualAnnotationTaskProgress = async (imagePath) => {
@@ -2469,6 +2635,9 @@ const app = createApp({
                 setCanvasPreviewSource('dataset', path);
                 manualReplaceIndex.value = -1;
                 manualSelectionMode.value = 'pan';
+                manualPromptPoints.value = [];
+                manualPointSessionIndex.value = -1;
+                manualPointSegDirty.value = false;
                 activeBox.value = null;
                 applyManualAnnotations([], path, { updateCache: false });
                 return true;
@@ -2696,9 +2865,15 @@ const app = createApp({
 
         const handleGlobalKeydown = (e) => {
             if (e.defaultPrevented) return;
-            if (e.metaKey || e.ctrlKey || e.altKey) return;
             if (isEditableElement(e.target)) return;
             const key = String(e.key || '').toLowerCase();
+            const isUndo = (e.ctrlKey || e.metaKey) && !e.altKey && key === 'z';
+            if (isUndo && activeTab.value === 'manual' && manualSelectionMode.value === 'point') {
+                e.preventDefault();
+                removeLastManualPromptPoint();
+                return;
+            }
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
             const isSpace = key === ' ' || String(e.code || '').toLowerCase() === 'space';
             if (activeTab.value === 'manual') {
                 if (isSpace) {
@@ -2721,10 +2896,48 @@ const app = createApp({
                         appendLog('Load manual image first', 'warn');
                         return;
                     }
-                    manualSelectionMode.value = 'single';
+                    manualSelectionMode.value = 'box';
+                    manualPromptPoints.value = [];
+                    manualPointSessionIndex.value = -1;
+                    manualPointSegDirty.value = false;
                     activeBox.value = null;
                     redrawCanvas();
-                    appendLog('Single-target mode armed (Q): drag to select target', 'ok');
+                    appendLog('Box prompt armed (Q): drag to select target', 'ok');
+                    return;
+                }
+                if (key === 'w') {
+                    e.preventDefault();
+                    if (!canvasImageLoaded.value || !manualActiveImagePath.value) {
+                        appendLog('Load manual image first', 'warn');
+                        return;
+                    }
+                    if (manualSelectionMode.value === 'point') {
+                        finishManualPointTarget();
+                        appendLog('Point target finished (W): ready for next target', 'ok');
+                        return;
+                    }
+                    manualSelectionMode.value = 'point';
+                    manualPromptPoints.value = [];
+                    manualPointSessionIndex.value = -1;
+                    manualPointSegDirty.value = false;
+                    activeBox.value = null;
+                    redrawCanvas();
+                    appendLog('Point prompt armed (W): click to auto-segment current target', 'ok');
+                    return;
+                }
+                if (key === 'f') {
+                    e.preventDefault();
+                    manualPointLabel.value = 1;
+                    return;
+                }
+                if (key === 'g') {
+                    e.preventDefault();
+                    manualPointLabel.value = 0;
+                    return;
+                }
+                if (key === 'c') {
+                    e.preventDefault();
+                    clearManualPromptPoints();
                     return;
                 }
                 if (key === 'e') {
@@ -2738,10 +2951,13 @@ const app = createApp({
                     return;
                 }
                 if (key === 'escape') {
-                    if (manualSelectionMode.value === 'single') {
+                    if (manualSelectionMode.value === 'box' || manualSelectionMode.value === 'point') {
                         e.preventDefault();
                         manualSelectionMode.value = 'pan';
                         activeBox.value = null;
+                        manualPromptPoints.value = [];
+                        manualPointSessionIndex.value = -1;
+                        manualPointSegDirty.value = false;
                         redrawCanvas();
                     }
                 }
@@ -2919,6 +3135,35 @@ const app = createApp({
                     }
                 }
             }
+            if (activeTab.value === 'manual' && manualPromptPoints.value.length) {
+                for (const item of manualPromptPoints.value) {
+                    const x = Number(item?.x || 0);
+                    const y = Number(item?.y || 0);
+                    const positive = Number(item?.label) !== 0;
+                    ctx.beginPath();
+                    ctx.arc(x, y, 6, 0, Math.PI * 2);
+                    ctx.fillStyle = positive ? 'rgba(34, 197, 94, 0.95)' : 'rgba(239, 68, 68, 0.95)';
+                    ctx.fill();
+                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.stroke();
+                    ctx.beginPath();
+                    if (positive) {
+                        ctx.moveTo(x - 3, y);
+                        ctx.lineTo(x + 3, y);
+                        ctx.moveTo(x, y - 3);
+                        ctx.lineTo(x, y + 3);
+                    } else {
+                        ctx.moveTo(x - 3, y - 3);
+                        ctx.lineTo(x + 3, y + 3);
+                        ctx.moveTo(x + 3, y - 3);
+                        ctx.lineTo(x - 3, y + 3);
+                    }
+                    ctx.lineWidth = 1.4;
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.stroke();
+                }
+            }
             if (activeBox.value) {
                 ctx.strokeStyle = '#ef4444'; // rose-500
                 ctx.lineWidth = 2;
@@ -2948,7 +3193,6 @@ const app = createApp({
         const findCanvasAnnotationAtPoint = (point) => {
             if (!point) return -1;
             if (activeTab.value !== 'manual' && activeTab.value !== 'template') return -1;
-            if (activeTab.value === 'manual' && manualSelectionMode.value === 'single') return -1;
             const list = Array.isArray(previewInstances.value) ? previewInstances.value : [];
             if (!list.length) return -1;
             const px = Number(point.x || 0);
@@ -3065,7 +3309,12 @@ const app = createApp({
             if (activeTab.value === 'manual' && (manualImageLoading.value || manualSegBusy.value || manualSaveBusy.value)) return;
             hoveredCanvasAnnotationIndex.value = -1;
             if (activeTab.value === 'manual') {
-                if (manualSelectionMode.value !== 'single') {
+                if (manualSelectionMode.value === 'point') {
+                    if (Number(e?.button) === 2) return;
+                    addManualPromptPoint(getPointerPos(e), manualPointLabel.value);
+                    return;
+                }
+                if (manualSelectionMode.value !== 'box') {
                     startCanvasPan(e);
                     return;
                 }
@@ -3081,6 +3330,15 @@ const app = createApp({
             }
             mainCanvas.value.setPointerCapture(e.pointerId);
             redrawCanvas();
+        };
+
+        const onCanvasContextMenu = (e) => {
+            if (activeTab.value !== 'manual') return;
+            if (!canvasImageLoaded.value) return;
+            if (manualImageLoading.value || manualSegBusy.value || manualSaveBusy.value) return;
+            if (manualSelectionMode.value !== 'point') return;
+            if (e?.preventDefault) e.preventDefault();
+            addManualPromptPoint(getPointerPos(e), 0);
         };
 
         const onCanvasMove = (e) => {
@@ -3127,7 +3385,7 @@ const app = createApp({
                 canvasBoxDrawArmed.value = false;
             } else if (
                 activeTab.value === 'manual' &&
-                manualSelectionMode.value === 'single' &&
+                manualSelectionMode.value === 'box' &&
                 activeBox.value
             ) {
                 manualSelectionMode.value = 'pan';
@@ -3142,6 +3400,12 @@ const app = createApp({
             hoveredCanvasAnnotationIndex.value = -1;
             if (activeTab.value === 'visual') {
                 previewInstances.value = [];
+            }
+            if (activeTab.value === 'manual') {
+                manualPromptPoints.value = [];
+                manualPointSessionIndex.value = -1;
+                manualPointSegDirty.value = false;
+                manualSelectionMode.value = 'pan';
             }
             redrawCanvas();
         };
@@ -3737,6 +4001,9 @@ const app = createApp({
             activeBox.value = null; // Clear box on tab switch
             previewInstances.value = [];
             hoveredCanvasAnnotationIndex.value = -1;
+            manualPromptPoints.value = [];
+            manualPointSessionIndex.value = -1;
+            manualPointSegDirty.value = false;
             if (newTab !== 'manual') {
                 manualReplaceIndex.value = -1;
                 manualSelectionMode.value = 'pan';
@@ -3814,13 +4081,13 @@ const app = createApp({
             buildExternalViewerUrl, getResultImagePath, openExternalViewer,
             startJobResultDrag, importHistoryResultToManual, canImportResultToManual, importAllJobResultsToManual, canImportAllJobResultsToManual, manualImportingFromDrop, manualRefreshBusy, refreshManualCleanedJobResultPreviews,
             autoLogs, formatTimeShort, formatTimeCompact, formatJobTitle, formatJobTypeCompact, formatJobStatusCompact, getJobStatusBadgeClass, getMonitorJobPillClass,
-            mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, canvasCursorClass, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
+            mainCanvas, canvasWrapper, canvasImageLoaded, canvasStyle, canvasCursorClass, onCanvasWheel, onCanvasDown, onCanvasMove, onCanvasUp, onCanvasContextMenu, activeBox, clearBox, currentBoxStr, canvasZoomPercent,
             activateCanvasPaste,
             handleCanvasPaste,
             isCanvasDragActive, handleCanvasDragEnter, handleCanvasDragOver, handleCanvasDragLeave, handleCanvasDrop,
             singleImageUpload, loadSingleVisualImage,
             previewInstances, previewBusy, requestReferencePreview, templatePreviewInstances, deleteTemplatePreviewAnnotation,
-            manualImages, manualImageIndex, manualImageLoading, manualSegBusy, manualCreateJobBusy, manualSaveBusy, manualAnnotations, manualReplaceIndex, manualSelectionMode,
+            manualImages, manualImageIndex, manualImageLoading, manualSegBusy, manualCreateJobBusy, manualSaveBusy, manualAnnotations, manualReplaceIndex, manualSelectionMode, manualPointLabel, manualPromptPoints, manualPointStats, clearManualPromptPoints,
             manualActiveImageName, manualTotalImages, manualHasPrev, manualHasNext, manualTaskCompletedCount, manualTaskInProgress,
             goManualPrevImage, goManualNextImage, runManualSegmentation, toggleManualAnnotationTask, createManualAnnotationTask, finishManualAnnotationTask, loadManualAnnotationTask, deleteManualAnnotation, prepareManualReplace,
             canSubmit, submitTask

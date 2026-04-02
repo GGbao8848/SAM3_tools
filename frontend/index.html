@@ -632,7 +632,7 @@
             <div class="min-w-full min-h-full flex items-center justify-center">
               <canvas ref="mainCanvas" class="touch-none shrink-0" :class="canvasCursorClass" :style="canvasStyle"
                 @wheel.stop.prevent="onCanvasWheel" @pointerdown="onCanvasDown" @pointermove="onCanvasMove"
-                @pointerup="onCanvasUp" @pointerleave="onCanvasUp">
+                @pointerup="onCanvasUp" @pointerleave="onCanvasUp" @contextmenu.prevent="onCanvasContextMenu">
               </canvas>
             </div>
 
@@ -716,9 +716,40 @@
               D
             </button>
             <span class="text-slate-500 hidden 2xl:inline">{{ t('manualShortcutHint') }}</span>
+            <div class="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 overflow-hidden">
+              <button @click="manualSelectionMode = 'box'; manualPromptPoints = []; activeBox = null"
+                :disabled="manualImageLoading || manualSegBusy || manualSaveBusy || !canvasImageLoaded"
+                :class="manualSelectionMode === 'box' ? 'bg-primary-50 text-primary-700' : 'text-slate-600 hover:bg-slate-100'"
+                class="px-2 py-1 text-[10px] font-medium transition-colors disabled:opacity-40">Q 框</button>
+              <button @click="manualSelectionMode = 'point'; activeBox = null"
+                :disabled="manualImageLoading || manualSegBusy || manualSaveBusy || !canvasImageLoaded"
+                :class="manualSelectionMode === 'point' ? 'bg-primary-50 text-primary-700' : 'text-slate-600 hover:bg-slate-100'"
+                class="px-2 py-1 text-[10px] font-medium border-l border-slate-200 transition-colors disabled:opacity-40">W 点</button>
+            </div>
+            <div class="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 overflow-hidden">
+              <button @click="manualPointLabel = 1"
+                :class="manualPointLabel === 1 ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600 hover:bg-slate-100'"
+                class="px-2 py-1 text-[10px] font-medium transition-colors">F 前景</button>
+              <button @click="manualPointLabel = 0"
+                :class="manualPointLabel === 0 ? 'bg-rose-50 text-rose-700' : 'text-slate-600 hover:bg-slate-100'"
+                class="px-2 py-1 text-[10px] font-medium border-l border-slate-200 transition-colors">G 背景</button>
+            </div>
+            <span class="px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-[10px] font-mono text-slate-600">
+              P {{ manualPointStats.fg }}/{{ manualPointStats.bg }}/{{ manualPointStats.total }}
+            </span>
+            <button @click="runManualSegmentation"
+              :disabled="manualSelectionMode === 'point' || manualImageLoading || manualSegBusy || manualSaveBusy || (!activeBox && !manualPromptPoints.length)"
+              class="px-2 py-1 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-40 text-emerald-700 text-[10px] font-medium transition-colors cursor-pointer">
+              运行
+            </button>
+            <button @click="clearManualPromptPoints"
+              :disabled="manualImageLoading || manualSegBusy || manualSaveBusy || !manualPromptPoints.length"
+              class="px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 text-slate-600 text-[10px] font-medium transition-colors cursor-pointer">
+              C 清点
+            </button>
             <span class="px-1.5 py-0.5 rounded border text-[10px] font-medium"
-              :class="manualSelectionMode === 'single' ? 'bg-primary-50 text-primary-700 border-primary-200' : 'bg-slate-50 text-slate-600 border-slate-200'">
-              {{ manualSelectionMode === 'single' ? t('manualSingleMode') : t('manualPanMode') }}
+              :class="manualSelectionMode === 'box' || manualSelectionMode === 'point' ? 'bg-primary-50 text-primary-700 border-primary-200' : 'bg-slate-50 text-slate-600 border-slate-200'">
+              {{ manualSelectionMode === 'box' ? t('manualSingleMode') : (manualSelectionMode === 'point' ? t('manualPointMode') : t('manualPanMode')) }}
             </span>
           </div>
 

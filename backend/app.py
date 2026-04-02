@@ -1091,6 +1091,10 @@ def _extract_instances_from_result(result: Any) -> list[dict[str, Any]]:
     if result is None:
         return []
 
+    orig_shape = getattr(result, "orig_shape", None)
+    image_height = int(orig_shape[0]) if isinstance(orig_shape, (list, tuple)) and len(orig_shape) >= 2 else None
+    image_width = int(orig_shape[1]) if isinstance(orig_shape, (list, tuple)) and len(orig_shape) >= 2 else None
+
     boxes = getattr(result, "boxes", None)
     masks = getattr(result, "masks", None)
     xyxy = _to_numpy_array(getattr(boxes, "xyxy", None))
@@ -1109,7 +1113,13 @@ def _extract_instances_from_result(result: Any) -> list[dict[str, Any]]:
     polygons: list[list[list[float]]] = []
     for contour in masks_xy:
         pts = contour.tolist() if hasattr(contour, "tolist") else list(contour)
-        polygons.append([[float(x), float(y)] for x, y in pts])
+        polygons.append(
+            _clean_polygon_outliers(
+                [[float(x), float(y)] for x, y in pts],
+                image_width=image_width,
+                image_height=image_height,
+            )
+        )
 
     num_instances = max(len(box_list), len(polygons))
     for i in range(num_instances):
@@ -1143,6 +1153,113 @@ def _clip_bbox_to_image(bbox: list[float], width: int, height: int) -> list[floa
     x2 = float(np.clip(max(x1, x2), 0.0, float(width)))
     y2 = float(np.clip(max(y1, y2), 0.0, float(height)))
     return [x1, y1, x2, y2]
+
+
+def _polygon_area(points: list[list[float]]) -> float:
+    if len(points) < 3:
+        return 0.0
+    area = 0.0
+    for i in range(len(points)):
+        x1, y1 = float(points[i][0]), float(points[i][1])
+        x2, y2 = float(points[(i + 1) % len(points)][0]), float(points[(i + 1) % len(points)][1])
+        area += x1 * y2 - x2 * y1
+    return abs(area) * 0.5
+
+
+def _clean_polygon_outliers(
+    points: list[list[float]],
+    image_width: int | None = None,
+    image_height: int | None = None,
+) -> list[list[float]]:
+    if len(points) < 3:
+        return points
+
+    max_x = float(max(0, (image_width or 1) - 1)) if image_width is not None else None
+    max_y = float(max(0, (image_height or 1) - 1)) if image_height is not None else None
+
+    clipped: list[list[float]] = []
+    for pt in points:
+        if not isinstance(pt, (list, tuple)) or len(pt) < 2:
+            continue
+        x = float(pt[0])
+        y = float(pt[1])
+        if max_x is not None:
+            x = float(np.clip(x, 0.0, max_x))
+        if max_y is not None:
+            y = float(np.clip(y, 0.0, max_y))
+        if clipped:
+            px, py = clipped[-1]
+            if abs(px - x) < 0.5 and abs(py - y) < 0.5:
+                continue
+        clipped.append([x, y])
+
+    if len(clipped) >= 2:
+        fx, fy = clipped[0]
+        lx, ly = clipped[-1]
+        if abs(fx - lx) < 0.5 and abs(fy - ly) < 0.5:
+            clipped.pop()
+
+    if len(clipped) < 3:
+        return clipped
+
+    cleaned = clipped[:]
+    max_iterations = min(16, max(1, len(cleaned) // 8))
+    for _ in range(max_iterations):
+        if len(cleaned) < 4:
+            break
+
+        pts_np = np.asarray(cleaned, dtype=np.float32)
+        diffs = pts_np - np.roll(pts_np, -1, axis=0)
+        edge_lengths = np.sqrt(np.sum(diffs * diffs, axis=1))
+        valid_lengths = edge_lengths[np.isfinite(edge_lengths) & (edge_lengths > 0)]
+        if valid_lengths.size < 3:
+            break
+
+        median_len = float(np.median(valid_lengths))
+        if median_len <= 0:
+            break
+
+        remove_idx = -1
+        best_score = 0.0
+        spike_threshold = median_len * 4.0
+
+        for idx in range(len(cleaned)):
+            prev_idx = (idx - 1) % len(cleaned)
+            next_idx = (idx + 1) % len(cleaned)
+
+            prev_dist = float(np.linalg.norm(pts_np[idx] - pts_np[prev_idx]))
+            next_dist = float(np.linalg.norm(pts_np[next_idx] - pts_np[idx]))
+            shortcut = float(np.linalg.norm(pts_np[next_idx] - pts_np[prev_idx]))
+
+            # Only drop an isolated spike point when both adjacent edges are abnormally long,
+            # but connecting its neighbors directly is much shorter.
+            if prev_dist < spike_threshold or next_dist < spike_threshold:
+                continue
+            if shortcut <= 0:
+                continue
+
+            detour = prev_dist + next_dist
+            if detour < shortcut * 2.5:
+                continue
+            if shortcut > max(median_len * 2.5, min(prev_dist, next_dist) * 0.35):
+                continue
+
+            score = detour / max(shortcut, 1e-6)
+            if score > best_score:
+                best_score = score
+                remove_idx = idx
+
+        if remove_idx < 0:
+            break
+
+        candidate = cleaned[:remove_idx] + cleaned[remove_idx + 1 :]
+        if len(candidate) < 3:
+            break
+        if _polygon_area(candidate) < _polygon_area(cleaned) * 0.6:
+            break
+        cleaned = candidate
+
+    return cleaned
 
 
 def _select_preview_instances(
@@ -1182,6 +1299,76 @@ def _select_preview_instances(
             best_item = item
 
     return [best_item] if best_item is not None else []
+
+
+def _point_in_polygon(point: list[float], polygon: list[list[float]]) -> bool:
+    if len(point) < 2 or len(polygon) < 3:
+        return False
+    x = float(point[0])
+    y = float(point[1])
+    inside = False
+    j = len(polygon) - 1
+    for i in range(len(polygon)):
+        xi = float(polygon[i][0])
+        yi = float(polygon[i][1])
+        xj = float(polygon[j][0])
+        yj = float(polygon[j][1])
+        intersects = ((yi > y) != (yj > y)) and (
+            x < ((xj - xi) * (y - yi)) / ((yj - yi) or 1e-6) + xi
+        )
+        if intersects:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _instance_contains_point(instance: dict[str, Any], point: list[float]) -> bool:
+    polygon = [
+        [float(p[0]), float(p[1])]
+        for p in (instance.get("segmentation") or [])
+        if isinstance(p, (list, tuple)) and len(p) >= 2
+    ]
+    if len(polygon) >= 3:
+        return _point_in_polygon(point, polygon)
+
+    bbox = [float(v) for v in (instance.get("bbox_xyxy") or [])[:4]]
+    if len(bbox) != 4:
+        return False
+    x, y = float(point[0]), float(point[1])
+    return bbox[0] <= x <= bbox[2] and bbox[1] <= y <= bbox[3]
+
+
+def _select_point_prompt_instances(
+    instances: list[dict[str, Any]],
+    prompt_points: list[list[float]],
+    prompt_labels: list[int],
+    max_instances: int = 1,
+) -> list[dict[str, Any]]:
+    if not instances:
+        return []
+
+    positives = [
+        [float(pt[0]), float(pt[1])]
+        for pt, label in zip(prompt_points, prompt_labels)
+        if int(label) == 1 and len(pt) >= 2
+    ]
+    negatives = [
+        [float(pt[0]), float(pt[1])]
+        for pt, label in zip(prompt_points, prompt_labels)
+        if int(label) == 0 and len(pt) >= 2
+    ]
+
+    ranked: list[tuple[tuple[float, float, float], dict[str, Any]]] = []
+    for item in instances:
+        pos_hits = sum(1 for pt in positives if _instance_contains_point(item, pt))
+        neg_hits = sum(1 for pt in negatives if _instance_contains_point(item, pt))
+        score = float(item.get("score") or 0.0)
+        key = (float(pos_hits), float(-neg_hits), score)
+        ranked.append((key, item))
+
+    ranked.sort(key=lambda row: row[0], reverse=True)
+    selected = [item for _key, item in ranked[: max(1, int(max_instances))]]
+    return selected
 
 
 def _build_patch_rgba_from_instance(image_bgr: np.ndarray, instance: dict[str, Any]) -> np.ndarray | None:
@@ -1520,6 +1707,11 @@ def _sanitize_manual_annotations(
                 except Exception:
                     continue
                 seg_clean.append([float(np.clip(x, 0.0, max_x)), float(np.clip(y, 0.0, max_y))])
+        seg_clean = _clean_polygon_outliers(seg_clean, image_width=image_width, image_height=image_height)
+        if len(seg_clean) >= 3:
+            xs = [pt[0] for pt in seg_clean]
+            ys = [pt[1] for pt in seg_clean]
+            bbox = _clip_bbox_to_image([float(min(xs)), float(min(ys)), float(max(xs)), float(max(ys))], image_width, image_height)
 
         score_val = raw.get("score")
         try:
@@ -3079,7 +3271,7 @@ async def oneshot_reference_preview(
 
     if len(request.example_bbox or []) != 4:
         raise HTTPException(status_code=400, detail="example_bbox must contain 4 numbers: [x1, y1, x2, y2]")
-    prompt_bbox = _clip_bbox_to_image([float(v) for v in request.example_bbox], iw, ih)
+    prompt_bbox = _clip_bbox_to_image([float(v) for v in (request.example_bbox or [])], iw, ih)
     if (prompt_bbox[2] - prompt_bbox[0]) < 2.0 or (prompt_bbox[3] - prompt_bbox[1]) < 2.0:
         raise HTTPException(status_code=400, detail="Bounding box is too small")
 
@@ -3253,11 +3445,35 @@ async def manual_visual_segment(
     if iw <= 1 or ih <= 1:
         raise HTTPException(status_code=400, detail="Invalid source image size")
 
-    if len(request.example_bbox or []) != 4:
-        raise HTTPException(status_code=400, detail="example_bbox must contain 4 numbers: [x1, y1, x2, y2]")
-    prompt_bbox = _clip_bbox_to_image([float(v) for v in request.example_bbox], iw, ih)
-    if (prompt_bbox[2] - prompt_bbox[0]) < 2.0 or (prompt_bbox[3] - prompt_bbox[1]) < 2.0:
-        raise HTTPException(status_code=400, detail="Bounding box is too small")
+    has_bbox = len(request.example_bbox or []) == 4
+    has_points = bool(request.points)
+    if not has_bbox and not has_points:
+        raise HTTPException(status_code=400, detail="Provide either example_bbox or points")
+
+    prompt_bbox: list[float] = []
+    prompt_points: list[list[float]] = []
+    prompt_labels: list[int] = []
+
+    if has_bbox:
+        prompt_bbox = _clip_bbox_to_image([float(v) for v in (request.example_bbox or [])], iw, ih)
+        if (prompt_bbox[2] - prompt_bbox[0]) < 2.0 or (prompt_bbox[3] - prompt_bbox[1]) < 2.0:
+            raise HTTPException(status_code=400, detail="Bounding box is too small")
+
+    if has_points:
+        raw_points = request.points or []
+        for point in raw_points:
+            if not isinstance(point, (list, tuple)) or len(point) < 2:
+                raise HTTPException(status_code=400, detail="Each point must be [x, y]")
+            x = min(max(float(point[0]), 0.0), float(max(iw - 1, 0)))
+            y = min(max(float(point[1]), 0.0), float(max(ih - 1, 0)))
+            prompt_points.append([x, y])
+        prompt_labels = [int(v) for v in (request.labels or [])]
+        if prompt_labels and len(prompt_labels) != len(prompt_points):
+            raise HTTPException(status_code=400, detail="labels length must match points length")
+        if not prompt_labels:
+            prompt_labels = [1] * len(prompt_points)
+        if any(v not in (0, 1) for v in prompt_labels):
+            raise HTTPException(status_code=400, detail="Point labels must be 0 or 1")
 
     target_output_dir = _resolve_manual_output_dir(current_user, request.output_dir)
     default_label = str(request.prompt_label or "object").strip() or "object"
@@ -3270,18 +3486,36 @@ async def manual_visual_segment(
         save_visualization=bool(request.save_visualization),
     )
     try:
-        # Manual Q mode must segment only the boxed target, not similar objects across image.
-        results = await asyncio.to_thread(api.predict_by_bboxes, source=source_path, bboxes=prompt_bbox)
+        if prompt_points:
+            results = await asyncio.to_thread(
+                api.predict_by_points,
+                source=source_path,
+                points=prompt_points,
+                labels=prompt_labels,
+            )
+        else:
+            # Manual bbox mode must segment only the boxed target, not similar objects across image.
+            results = await asyncio.to_thread(api.predict_by_bboxes, source=source_path, bboxes=prompt_bbox)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     raw_instances = _extract_instances_from_result(results[0] if results else None)
-    selected_instances = _select_preview_instances(
-        raw_instances,
-        prompt_bbox=prompt_bbox,
-        generation_scope="selected",
-        max_instances=1,
-    )
+    if prompt_points:
+        selected_instances = _select_point_prompt_instances(
+            raw_instances,
+            prompt_points=prompt_points,
+            prompt_labels=prompt_labels,
+            max_instances=1,
+        )
+    elif prompt_bbox:
+        selected_instances = _select_preview_instances(
+            raw_instances,
+            prompt_bbox=prompt_bbox,
+            generation_scope="selected",
+            max_instances=1,
+        )
+    else:
+        selected_instances = sorted(raw_instances, key=lambda it: float(it.get("score") or 0.0), reverse=True)[:1]
     if not selected_instances and raw_instances:
         selected_instances = sorted(raw_instances, key=lambda it: float(it.get("score") or 0.0), reverse=True)[:1]
     seeded_instances = [{**inst, "label": default_label} for inst in selected_instances]
@@ -3296,8 +3530,10 @@ async def manual_visual_segment(
         image_height=ih,
         annotations=annotations,
         meta={
-            "prompt_type": "manual_single_bbox",
+            "prompt_type": "manual_points" if prompt_points else "manual_single_bbox",
             "example_bbox_xyxy": prompt_bbox,
+            "prompt_points": prompt_points,
+            "prompt_labels": prompt_labels,
             "conf": float(request.conf),
         },
         preferred_json_path=request.json_path,
@@ -3308,6 +3544,8 @@ async def manual_visual_segment(
         image_name=source_path.name,
         output_dir=_relative_user_path(current_user, target_output_dir),
         example_bbox_xyxy=prompt_bbox,
+        prompt_points=prompt_points,
+        prompt_labels=prompt_labels,
         num_instances=len(annotations),
         xml_path=_relative_user_path(current_user, xml_path),
         json_path=_relative_user_path(current_user, json_path),

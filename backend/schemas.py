@@ -118,7 +118,9 @@ class ManualImageListResponse(BaseModel):
 
 class ManualVisualSegmentRequest(BaseModel):
     image_path: str
-    example_bbox: list[float]
+    example_bbox: list[float] | None = None
+    points: list[list[float]] | None = None
+    labels: list[int] | None = None
     conf: float = Field(default=0.25, ge=0.0, le=1.0)
     half: bool = True
     save_visualization: bool = False
@@ -131,7 +133,9 @@ class ManualVisualSegmentResponse(BaseModel):
     image_path: str
     image_name: str
     output_dir: str
-    example_bbox_xyxy: list[float]
+    example_bbox_xyxy: list[float] = Field(default_factory=list)
+    prompt_points: list[list[float]] = Field(default_factory=list)
+    prompt_labels: list[int] = Field(default_factory=list)
     num_instances: int
     xml_path: str
     json_path: str
